@@ -583,7 +583,7 @@ impl ReaderView {
                     FilesAction::Locate => "Locate current file",
                     FilesAction::Hidden => "Show hidden files",
                 },
-                "src/ui/files.rs::files_icon_button",
+                "crates/app/src/ui/files.rs::files_icon_button",
             ))
             .small()
             .ghost()
@@ -616,7 +616,7 @@ impl ReaderView {
                 .child(picker.mark(super::developer_session::metadata(
                     "files-search",
                     "Search loaded files",
-                    "src/ui/files.rs::render_files",
+                    "crates/app/src/ui/files.rs::render_files",
                     crate::developer::TargetKind::Region,
                 )))
                 .child(search)
@@ -681,7 +681,7 @@ impl ReaderView {
                         picker.mark(super::developer_session::metadata(
                             "files-path",
                             "Folder path input",
-                            "src/ui/files.rs::render_files",
+                            "crates/app/src/ui/files.rs::render_files",
                             crate::developer::TargetKind::Region,
                         ))
                     }))
@@ -734,7 +734,7 @@ impl ReaderView {
                             .children(self.developer.marker(
                                 "files-retry-navigation",
                                 "Retry folder navigation",
-                                "src/ui/files.rs::render_files",
+                                "crates/app/src/ui/files.rs::render_files",
                             ))
                             .small()
                             .ghost()
@@ -767,7 +767,7 @@ impl ReaderView {
                 picker.mark(super::developer_session::metadata(
                     "files-tree",
                     "File tree",
-                    "src/ui/files.rs::render_files",
+                    "crates/app/src/ui/files.rs::render_files",
                     crate::developer::TargetKind::Region,
                 ))
             }))
@@ -827,7 +827,7 @@ impl ReaderView {
                 picker.mark(super::developer_session::metadata(
                     "files-panel",
                     "Files sidebar",
-                    "src/ui/files.rs::render_files",
+                    "crates/app/src/ui/files.rs::render_files",
                     crate::developer::TargetKind::Region,
                 ))
             }))
@@ -850,7 +850,7 @@ impl ReaderView {
                             .children(self.developer.marker(
                                 "files-read-selected",
                                 "Read selected file",
-                                "src/ui/files.rs::render_files",
+                                "crates/app/src/ui/files.rs::render_files",
                             ))
                             .small()
                             .primary()
@@ -879,7 +879,7 @@ impl ReaderView {
                             .children(self.developer.marker(
                                 "files-read-folder",
                                 "Read current folder",
-                                "src/ui/files.rs::render_files",
+                                "crates/app/src/ui/files.rs::render_files",
                             ))
                             .small()
                             .ghost()
@@ -921,7 +921,7 @@ impl ReaderView {
                     picker.mark(super::developer_session::metadata(
                         format!("files-status-{index}"),
                         "Folder loading status",
-                        "src/ui/files.rs::file_tree_row",
+                        "crates/app/src/ui/files.rs::file_tree_row",
                         crate::developer::TargetKind::Region,
                     ))
                 }));
@@ -955,7 +955,7 @@ impl ReaderView {
                             picker.mark(super::developer_session::metadata(
                                 format!("files-retry-{index}"),
                                 "Retry folder load",
-                                "src/ui/files.rs::file_tree_row",
+                                "crates/app/src/ui/files.rs::file_tree_row",
                                 crate::developer::TargetKind::Element,
                             ))
                         }))
@@ -1015,7 +1015,7 @@ impl ReaderView {
                 picker.mark(super::developer_session::metadata(
                     format!("files-row-{index}"),
                     "File tree row",
-                    "src/ui/files.rs::file_tree_row",
+                    "crates/app/src/ui/files.rs::file_tree_row",
                     crate::developer::TargetKind::Region,
                 ))
             }))
@@ -1037,7 +1037,7 @@ impl ReaderView {
                         picker.mark(super::developer_session::metadata(
                             format!("files-toggle-{index}"),
                             "Expand or collapse folder",
-                            "src/ui/files.rs::file_tree_row",
+                            "crates/app/src/ui/files.rs::file_tree_row",
                             crate::developer::TargetKind::Element,
                         ))
                     }))
@@ -1099,7 +1099,7 @@ impl ReaderView {
                         picker.mark(super::developer_session::metadata(
                             format!("files-entry-{index}"),
                             "File tree item",
-                            "src/ui/files.rs::file_tree_row",
+                            "crates/app/src/ui/files.rs::file_tree_row",
                             crate::developer::TargetKind::Element,
                         ))
                     }))

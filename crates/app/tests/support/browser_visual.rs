@@ -274,8 +274,7 @@ pub(super) fn capture(cx: &mut HeadlessAppContext, temporary: &Path) {
         std::env::consts::OS,
         std::env::consts::ARCH
     );
-    std::fs::create_dir_all("target/ui-smoke").unwrap();
-    std::fs::write("target/ui-smoke/browser-parity-metrics.json", serde_json::to_vec_pretty(&serde_json::json!({
+    std::fs::write(smoke_output_dir().join("browser-parity-metrics.json"), serde_json::to_vec_pretty(&serde_json::json!({
         "platform": std::env::consts::OS, "architecture": std::env::consts::ARCH,
         "cold_cover_cache_ms": cold_ms, "retained_cache_round_trip_ms": warm_ms,
         "logical_size": [1600, 1000], "supported_sources": fixture.supported_paths.len(),

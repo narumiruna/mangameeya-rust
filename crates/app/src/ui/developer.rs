@@ -361,7 +361,7 @@ mod tests {
                 id: "reader.next".into(),
                 role: "button",
                 label: "Next page",
-                source: "src/ui.rs::command_button",
+                source: "crates/app/src/ui.rs::command_button",
                 target_kind: TargetKind::Element,
                 layer: 2,
             },

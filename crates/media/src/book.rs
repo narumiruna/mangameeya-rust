@@ -13,8 +13,7 @@ use std::{
 use zip::ZipArchive;
 
 mod cover;
-pub(crate) use cover::{CoverError, read_cover_classified};
-pub use cover::{CoverSource, read_cover};
+pub use cover::{CoverError, CoverSource, read_cover, read_cover_classified};
 
 pub const MAX_PAGE_BYTES: u64 = 128 * 1024 * 1024;
 pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "jpe", "png", "gif", "bmp", "webp"];
@@ -140,7 +139,7 @@ fn sort_pages(pages: &mut [Page]) {
 
 impl Book {
     /// Cached canonical image identity. Archive pages keep their existing index semantics.
-    pub(crate) fn image_page_path(&self, index: usize) -> Option<&Path> {
+    pub fn image_page_path(&self, index: usize) -> Option<&Path> {
         match &self.pages.get(index)?.source {
             PageSource::File(path) => Some(path),
             _ => None,
@@ -148,7 +147,7 @@ impl Book {
     }
 
     /// Keep an unchanged alias position when it still reads the same image.
-    pub(crate) fn image_page_index(&self, image: &Path, preferred: usize) -> Option<usize> {
+    pub fn image_page_index(&self, image: &Path, preferred: usize) -> Option<usize> {
         if self.image_page_path(preferred) == Some(image) {
             return Some(preferred);
         }

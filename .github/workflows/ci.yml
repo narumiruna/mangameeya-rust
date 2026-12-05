@@ -118,13 +118,13 @@ jobs:
           shared-key: ${{ matrix.target }}
 
       - name: Test Rust application and launch IPC
-        run: cargo test --locked --all-features
+        run: cargo test --workspace --locked --all-features
 
       - name: Test production UI interactions and macOS Metal rendering
-        run: cargo test --locked --test rendering
+        run: cargo test --locked -p mangameeya-rust --test rendering
 
       - name: Lint Rust application
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
 
       - name: Install NSIS
         if: runner.os == 'Windows'

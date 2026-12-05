@@ -890,7 +890,7 @@ mod tests {
                 id: "reader.next".into(),
                 role: "button".into(),
                 label: "Next page".into(),
-                source: "src/ui.rs::render".into(),
+                source: "crates/app/src/ui.rs::render".into(),
                 window_id: "reader".into(),
                 view_revision: 1,
                 target_kind: TargetKind::Element,
@@ -1270,7 +1270,7 @@ mod tests {
             {"v":1,"id":"error-1","type":"error","code":BridgeError::CaptureChanged}
         ]);
         let mut fixture: Value = serde_json::from_str(include_str!(
-            "../../.pi/extensions/mangameeya-dev/fixtures/native-v1.json"
+            "../../../../.pi/extensions/mangameeya-dev/fixtures/native-v1.json"
         ))
         .unwrap();
         for path in ["/1/status/app_version", "/3/feedback/state/app_version"] {

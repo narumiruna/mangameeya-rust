@@ -3,7 +3,7 @@
   "packages": {
     "mangameeya-rust": {
       "path": ".",
-      "version_file": "Cargo.toml",
+      "version_file": "crates/app/Cargo.toml",
       "tag_prefix": "v"
     }
   }

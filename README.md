@@ -222,7 +222,7 @@ Verified integration versions: Pi 1.6.0 and Bun 1.3.14. Run
 `bun test ./.pi/extensions/mangameeya-dev/` for extension tests. The noninteractive
 `smoke.ts` script takes the installed Pi package directory as its final argument
 and uses an in-process stub provider, not a paid model. Native API-gate instructions
-are in [the production probe](examples/support/developer_probe-production/README.md).
+are in [the production probe](crates/app/examples/support/developer_probe-production/README.md).
 
 ### Zoom and page navigation
 
@@ -306,10 +306,12 @@ On macOS, set `DEVELOPER_DIR` as shown above before running these commands.
 
 ```sh
 cargo fmt --all -- --check
-cargo test --locked --all-features
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --test rendering
+cargo test --workspace --locked --all-features
+cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+cargo test --locked -p mangameeya-rust --test rendering
 ```
+
+To test the library without building GPUI Kit, run `cargo test --locked -p mangameeya-media`.
 
 The regular tests cover archives, sorting, safety limits, export, settings, EXIF, animation, reader state, launch IPC, and GPUI control interactions.
 The `rendering` test uses the production `ReaderView` with native keyboard and mouse events. On macOS, it checks pixels with the real Metal renderer and writes images to `target/ui-smoke/`. Screen recording permission is not required.
@@ -357,14 +359,15 @@ Before enabling this workflow, allow Actions to create PRs. See the [release wor
 
 ## Structure
 
-- `src/book.rs`: images, folders, ZIP/RAR, directory browsing, and safe export.
-- `src/reader.rs`: reader state, navigation, and layout calculations.
-- `src/imaging.rs`: bounded decoding, EXIF, animation, and pixel processing.
-- `src/settings.rs`: user settings, atomic saves, and protection for corrupt data.
-- `src/i18n.rs`: complete English, Japanese, and Traditional Chinese interface translations with safe parameter substitution.
-- `src/instance.rs`: single-instance control and authenticated launch forwarding.
-- `src/ui.rs`, `src/ui/tests.rs`: GPUI Kit windows, background loading, texture tiles, and interaction tests.
-- `packaging/`: native packages for both operating systems; `tests/`: archive fixtures and native rendering tests.
+- `crates/media/src/book.rs`: images, folders, ZIP/RAR, directory browsing, and safe export.
+- `crates/app/src/reader.rs`: reader state, navigation, and layout calculations.
+- `crates/media/src/imaging.rs`: bounded decoding, EXIF, animation, and pixel processing.
+- `crates/app/src/settings.rs`: user settings, atomic saves, and protection for corrupt data.
+- `crates/app/src/i18n.rs`: complete English, Japanese, and Traditional Chinese interface translations with safe parameter substitution.
+- `crates/app/src/instance.rs`: single-instance control and authenticated launch forwarding.
+- `crates/app/src/ui.rs`, `crates/app/src/ui/tests.rs`: GPUI Kit windows, background loading, texture tiles, and interaction tests.
+- `crates/app/tests/`: native rendering tests; `crates/media/tests/`: archive fixtures.
+- `packaging/`: native packages; `tests/`: release and updater checks.
 
 ## License
 

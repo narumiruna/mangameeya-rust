@@ -204,7 +204,7 @@ Pi session の切り替えで接続を失効させます。同じ OS アカウ�
 Pi 1.6.0 と Bun 1.3.14 で確認しました。Extension のテストは
 `bun test ./.pi/extensions/mangameeya-dev/` です。非対話型 `smoke.ts` の最後の引数には、
 インストール済みの Pi package ディレクトリーを指定します。本機の stub provider を使用し、有料モデルは呼びません。
-原生 API の検証方法は [production probe](examples/support/developer_probe-production/README.md) を参照してください。
+原生 API の検証方法は [production probe](crates/app/examples/support/developer_probe-production/README.md) を参照してください。
 
 ### 表示倍率とページ番号
 
@@ -277,10 +277,12 @@ macOS では、実行前に上記の `DEVELOPER_DIR` を設定してください
 
 ```sh
 cargo fmt --all -- --check
-cargo test --locked --all-features
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --test rendering
+cargo test --workspace --locked --all-features
+cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+cargo test --locked -p mangameeya-rust --test rendering
 ```
+
+GPUI Kit をビルドせずメディア処理ライブラリだけをテストするには、`cargo test --locked -p mangameeya-media` を実行してください。
 
 通常のテストは、アーカイブ、ソート、安全上の制限、エクスポート、設定、EXIF、アニメーション、読書状態、launch IPC、GPUI コントロールの操作を対象にしています。
 `rendering` は実際の `ReaderView` を使用し、ネイティブのキーボードとマウスのイベントを操作します。macOS では実際の Metal renderer でピクセルを検査し、画像を `target/ui-smoke/` に書き出します。画面収録の権限は不要です。
@@ -328,14 +330,15 @@ Windows job ではさらに、silent install／uninstall で全 11 種類のフ�
 
 ## 構成
 
-- `src/book.rs`：画像、フォルダー、ZIP／RAR、ディレクトリ参照、安全なエクスポート。
-- `src/reader.rs`：読書状態、ナビゲーション、レイアウト計算。
-- `src/imaging.rs`：制限付きデコード、EXIF、アニメーション、ピクセル処理。
-- `src/settings.rs`：ユーザー設定、atomic save、破損データの保護。
-- `src/i18n.rs`：English、日本語、正體中文の完全な UI 翻訳と、安全なパラメーター置換。
-- `src/instance.rs`：単一プロセスと、認証付きの launch forwarding。
-- `src/ui.rs`、`src/ui/tests.rs`：GPUI Kit ウィンドウ、バックグラウンド読み込み、texture tiles、操作テスト。
-- `packaging/`：両プラットフォームのネイティブパッケージ。`tests/`：アーカイブの fixture とネイティブ描画テスト。
+- `crates/media/src/book.rs`：画像、フォルダー、ZIP／RAR、ディレクトリ参照、安全なエクスポート。
+- `crates/app/src/reader.rs`：読書状態、ナビゲーション、レイアウト計算。
+- `crates/media/src/imaging.rs`：制限付きデコード、EXIF、アニメーション、ピクセル処理。
+- `crates/app/src/settings.rs`：ユーザー設定、atomic save、破損データの保護。
+- `crates/app/src/i18n.rs`：English、日本語、正體中文の完全な UI 翻訳と、安全なパラメーター置換。
+- `crates/app/src/instance.rs`：単一プロセスと、認証付きの launch forwarding。
+- `crates/app/src/ui.rs`、`crates/app/src/ui/tests.rs`：GPUI Kit ウィンドウ、バックグラウンド読み込み、texture tiles、操作テスト。
+- `crates/app/tests/`：ネイティブ描画テスト。`crates/media/tests/`：アーカイブのテストデータ。
+- `packaging/`：ネイティブパッケージ。`tests/`：リリースと更新機能のチェック。
 
 ## ライセンス
 

@@ -50,7 +50,7 @@ fn register(
         id,
         role: if id == "region" { "region" } else { "button" },
         label: "Safe probe control",
-        source: "examples/developer_probe.rs::Probe::render",
+        source: "crates/app/examples/developer_probe.rs::Probe::render",
         window: name,
         revision: s.revision,
         layer,

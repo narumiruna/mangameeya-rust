@@ -42,10 +42,10 @@
 
 ## 與現有 Rust 程式的界線
 
-本目錄仍是使用模擬資料的 HTML 設計參考。原生中央瀏覽已另於 `src/ui/browser.rs`、`src/browser.rs` 與 `src/book/cover.rs` 實作；實際操作見 repository 的 README，原生測試證據與限制見 [verification.md](../verification.md)。以下 387 項紀錄只驗證 HTML，不取代原生測試。
+本目錄仍是使用模擬資料的 HTML 設計參考。原生中央瀏覽已另於 `crates/app/src/ui/browser.rs`、`crates/app/src/browser.rs` 與 `crates/media/src/book/cover.rs` 實作；實際操作見 repository 的 README，原生測試證據與限制見 [verification.md](../verification.md)。以下 387 項紀錄只驗證 HTML，不取代原生測試。
 
-- `src/ui.rs` 已有側邊欄，其中 `SidebarMode::Files` 使用 `render_files` 顯示檔案。方案 04 評估既有視窗外框內的中央閱讀／瀏覽切換；早期三案保留作歷史比較，不是已完成的原生側邊欄改版。
-- `src/book.rs` 的頁面排序已使用 `natord::compare_ignore_case`；`browse_directory` 已先排資料夾，再使用名稱自然排序。原型的多欄位排序不代表 Rust 已支援這些選項。
+- `crates/app/src/ui.rs` 已有側邊欄，其中 `SidebarMode::Files` 使用 `render_files` 顯示檔案。方案 04 評估既有視窗外框內的中央閱讀／瀏覽切換；早期三案保留作歷史比較，不是已完成的原生側邊欄改版。
+- `crates/media/src/book.rs` 的頁面排序已使用 `natord::compare_ignore_case`；`browse_directory` 已先排資料夾，再使用名稱自然排序。原型的多欄位排序不代表 Rust 已支援這些選項。
 - 書籍、封面、資料夾、日期、大小、頁數與進度均為模擬資料。原型不讀取真實檔案系統，不寫入閱讀紀錄，不修改原生 Rust 行為。
 
 ## 可重現的手動檢查

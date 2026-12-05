@@ -390,8 +390,9 @@ class ChangenoteVersionTests(unittest.TestCase):
         executable = str(Path(executable).resolve())
         pending = sorted(path for path in (ROOT / ".changenote").glob("*.md")
                          if path.name != "README.md")
-        paths = [Path(".changenote/config.json"), Path("Cargo.toml"),
-                 Path("Cargo.lock"), Path("rust-toolchain.toml")]
+        app_manifest = Path("crates/app/Cargo.toml")
+        paths = [Path(".changenote/config.json"), Path("Cargo.toml"), app_manifest,
+                 Path("crates/media/Cargo.toml"), Path("Cargo.lock"), Path("rust-toolchain.toml")]
         paths.extend(path.relative_to(ROOT) for path in pending)
         sources = {path: (ROOT / path).read_bytes() for path in paths}
         self.addCleanup(self.assert_sources_unchanged, sources)
@@ -401,8 +402,12 @@ class ChangenoteVersionTests(unittest.TestCase):
                 destination = fixture / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / path, destination)
-            for name, contents in {"src/lib.rs": "", "src/main.rs": "fn main() {}\n",
-                                   "tests/rendering.rs": "fn main() {}\n"}.items():
+            for name, contents in {
+                "crates/app/src/lib.rs": "",
+                "crates/app/src/main.rs": "fn main() {}\n",
+                "crates/app/tests/rendering.rs": "fn main() {}\n",
+                "crates/media/src/lib.rs": "",
+            }.items():
                 path = fixture / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(contents)
@@ -426,7 +431,7 @@ class ChangenoteVersionTests(unittest.TestCase):
                         for path in fixture.rglob("*") if path.is_file()}
 
             def apply_and_check(note_paths, *, require_patch=False):
-                before_manifest = tomllib.loads((fixture / "Cargo.toml").read_text())
+                before_manifest = tomllib.loads((fixture / app_manifest).read_text())
                 before_lock = tomllib.loads((fixture / "Cargo.lock").read_text())
                 before_status = fixture_contents()
                 plan = json.loads(run_changenote("status"))
@@ -450,7 +455,7 @@ class ChangenoteVersionTests(unittest.TestCase):
                 self.assertEqual(json.loads(run_changenote("version")), plan)
                 expected_manifest = copy.deepcopy(before_manifest)
                 expected_manifest["package"]["version"] = version
-                self.assertEqual(tomllib.loads((fixture / "Cargo.toml").read_text()),
+                self.assertEqual(tomllib.loads((fixture / app_manifest).read_text()),
                                  expected_manifest)
                 expected_lock = copy.deepcopy(before_lock)
                 root_entries = [package for package in expected_lock["package"]
@@ -468,8 +473,12 @@ class ChangenoteVersionTests(unittest.TestCase):
                 for path in note_paths:
                     self.assertFalse((fixture / path).exists(),
                                      f"Pending note was not consumed: {path}")
-                for path in (Path(".changenote/config.json"), Path("rust-toolchain.toml")):
+                for path in (
+                    Path(".changenote/config.json"), Path("rust-toolchain.toml"),
+                    Path("Cargo.toml"), Path("crates/media/Cargo.toml"),
+                ):
                     self.assertEqual((fixture / path).read_bytes(), sources[path])
+                self.assertFalse((fixture / "crates/app/CHANGELOG.md").exists())
                 self.assertFalse((fixture / "target").exists(), "The product must not be built")
 
                 after_version = fixture_contents()

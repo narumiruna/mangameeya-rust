@@ -1081,7 +1081,7 @@ impl ReaderView {
                 picker.mark(super::developer_session::metadata(
                     format!("browser-item-{position}"),
                     "Browser item",
-                    "src/ui/browser.rs::browser_tile",
+                    "crates/app/src/ui/browser.rs::browser_tile",
                     crate::developer::TargetKind::Element,
                 ))
             }))
@@ -1161,7 +1161,7 @@ impl ReaderView {
                         .children(self.developer.marker(
                             "browser-ancestors",
                             "Ancestor folders",
-                            "src/ui/browser.rs::browser_toolbar",
+                            "crates/app/src/ui/browser.rs::browser_toolbar",
                         ))
                         .small()
                         .ghost()
@@ -1200,7 +1200,7 @@ impl ReaderView {
                             picker.mark(super::developer_session::metadata(
                                 format!("browser-ancestor-{index}"),
                                 "Ancestor folder",
-                                "src/ui/browser.rs::browser_toolbar",
+                                "crates/app/src/ui/browser.rs::browser_toolbar",
                                 crate::developer::TargetKind::Element,
                             ))
                         }))
@@ -1237,7 +1237,7 @@ impl ReaderView {
                     .children(self.developer.marker(
                         "browser-parent",
                         "Parent folder",
-                        "src/ui/browser.rs::browser_toolbar",
+                        "crates/app/src/ui/browser.rs::browser_toolbar",
                     ))
                     .small()
                     .ghost()
@@ -1326,7 +1326,7 @@ impl ReaderView {
                         picker.mark(super::developer_session::metadata(
                             "browser-search",
                             "Search browser",
-                            "src/ui/browser.rs::browser_toolbar",
+                            "crates/app/src/ui/browser.rs::browser_toolbar",
                             crate::developer::TargetKind::Region,
                         ))
                     }))
@@ -1353,7 +1353,7 @@ impl ReaderView {
                             .children(self.developer.marker(
                                 "browser-sort",
                                 "Sort items",
-                                "src/ui/browser.rs::browser_toolbar",
+                                "crates/app/src/ui/browser.rs::browser_toolbar",
                             ))
                             .small()
                             .h(px(28.))
@@ -1386,7 +1386,7 @@ impl ReaderView {
                         .children(self.developer.marker(
                             "browser-shuffle",
                             "Shuffle items",
-                            "src/ui/browser.rs::browser_toolbar",
+                            "crates/app/src/ui/browser.rs::browser_toolbar",
                         ))
                         .small()
                         .ghost()
@@ -1409,7 +1409,7 @@ impl ReaderView {
                     .children(self.developer.marker(
                         "browser-refresh",
                         "Refresh folder",
-                        "src/ui/browser.rs::browser_toolbar",
+                        "crates/app/src/ui/browser.rs::browser_toolbar",
                     ))
                     .small()
                     .ghost()
@@ -1445,7 +1445,7 @@ impl ReaderView {
                 picker.mark(super::developer_session::metadata(
                     "browser-header",
                     "Browser header",
-                    "src/ui/browser.rs::browser_toolbar",
+                    "crates/app/src/ui/browser.rs::browser_toolbar",
                     crate::developer::TargetKind::Region,
                 ))
             }))
@@ -1475,7 +1475,7 @@ impl ReaderView {
                 picker.mark(super::developer_session::metadata(
                     "browser-grid",
                     "Browser items",
-                    "src/ui/browser.rs::render_browser",
+                    "crates/app/src/ui/browser.rs::render_browser",
                     crate::developer::TargetKind::Region,
                 ))
             }))
@@ -1616,7 +1616,7 @@ impl ReaderView {
                         picker.mark(super::developer_session::metadata(
                             "browser-tile-width",
                             "Item width",
-                            "src/ui/browser.rs::render_browser_tools",
+                            "crates/app/src/ui/browser.rs::render_browser_tools",
                             crate::developer::TargetKind::Region,
                         ))
                     }))
@@ -1633,7 +1633,7 @@ impl ReaderView {
                     .children(self.developer.marker(
                         "browser-show-names",
                         "Show item names",
-                        "src/ui/browser.rs::render_browser_tools",
+                        "crates/app/src/ui/browser.rs::render_browser_tools",
                     ))
                     .small()
                     .ghost()
@@ -1664,7 +1664,7 @@ impl ReaderView {
                                     "browser-name-lines-3"
                                 },
                                 "Item name lines",
-                                "src/ui/browser.rs::render_browser_tools",
+                                "crates/app/src/ui/browser.rs::render_browser_tools",
                             ))
                             .small()
                             .ghost()
@@ -1691,7 +1691,7 @@ impl ReaderView {
                     .children(self.developer.marker(
                         "browser-metadata",
                         "Show item information",
-                        "src/ui/browser.rs::render_browser_tools",
+                        "crates/app/src/ui/browser.rs::render_browser_tools",
                     ))
                     .small()
                     .ghost()

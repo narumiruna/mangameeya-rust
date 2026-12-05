@@ -30,7 +30,7 @@ export const sample = () => ({
     id: "reader.next",
     role: "button",
     label: "Next page",
-    source: "src/ui.rs::render",
+    source: "crates/app/src/ui.rs::render",
     window_id: "reader",
     view_revision: 1,
     target_kind: "element",

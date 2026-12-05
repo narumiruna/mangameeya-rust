@@ -29,7 +29,7 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+
     exit 1
 fi
 numeric_version="${version%%[-+]*}"
-cargo build --locked --release --bin mangameeya-rust --target "$target" --target-dir "$root/target"
+cargo build --locked --release -p mangameeya-rust --bin mangameeya-rust --target "$target" --target-dir "$root/target"
 
 executable="$root/target/$target/release/mangameeya-rust"
 bundle_dir="$root/target/release/bundle/macos/$target"

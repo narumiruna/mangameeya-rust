@@ -25,7 +25,7 @@ const ZIP64_ERROR: &str =
     "Automatic ZIP64 cover is unavailable: index allocation cannot be safely bounded.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CoverError {
+pub enum CoverError {
     Unsupported(String),
     Failed(String),
 }
@@ -75,7 +75,7 @@ pub fn read_cover(entry: &DirectoryEntry) -> Result<CoverSource, String> {
     read_cover_classified(entry).map_err(|error| error.to_string())
 }
 
-pub(crate) fn read_cover_classified(entry: &DirectoryEntry) -> Result<CoverSource, CoverError> {
+pub fn read_cover_classified(entry: &DirectoryEntry) -> Result<CoverSource, CoverError> {
     match entry.kind {
         EntryKind::Image => Ok(CoverSource {
             bytes: read_image(&entry.path)?,

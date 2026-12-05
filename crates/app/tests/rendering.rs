@@ -1,5 +1,5 @@
 //! Production-window integration checks. macOS uses the real Metal renderer.
-//! Run explicitly with `cargo test --test rendering`.
+//! Run explicitly with `cargo test -p mangameeya-rust --test rendering`.
 
 #[path = "support/browser_sort_scroll.rs"]
 mod browser_sort_scroll;
@@ -425,6 +425,12 @@ fn page(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> String {
     .unwrap()
 }
 
+fn smoke_output_dir() -> PathBuf {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-smoke");
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
 fn snapshot(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -441,8 +447,7 @@ fn snapshot(
         let screenshot = cx
             .capture_screenshot(window)
             .expect("Metal offscreen rendering is required");
-        std::fs::create_dir_all("target/ui-smoke").unwrap();
-        let file = File::create(format!("target/ui-smoke/{name}.png")).unwrap();
+        let file = File::create(smoke_output_dir().join(format!("{name}.png"))).unwrap();
         let mut output = BufWriter::new(file);
         PngEncoder::new_with_quality(&mut output, CompressionType::Fast, FilterType::Sub)
             .write_image(
