@@ -156,16 +156,16 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.artifact_name }}-${{ inputs.revision || github.sha }}
-          path: ${{ matrix.artifact_paths }}
+          name: &native-package-name ${{ matrix.artifact_name }}-${{ inputs.revision || github.sha }}
+          path: &native-package-path ${{ matrix.artifact_paths }}
           if-no-files-found: error
 
       - name: Retry native package upload
         if: ${{ !cancelled() && steps.upload-native-packages.outcome == 'failure' }}
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.artifact_name }}
-          path: ${{ matrix.artifact_paths }}
+          name: *native-package-name
+          path: *native-package-path
           if-no-files-found: error
           overwrite: true
 
