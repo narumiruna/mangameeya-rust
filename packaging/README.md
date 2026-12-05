@@ -109,10 +109,12 @@ without starting another process. The UI handles these native events separately.
 
 ## CI
 
-`.github/workflows/ci.yml` checks Rust formatting, tests, and Clippy on Linux x64,
-Windows x64, macOS ARM64, and macOS x86_64. Linux installs Fontconfig, FreeType, XCB,
-XKB, and Latin/CJK fonts for headless interaction and layout tests with the native
-text system. These tests need no display server or GPU. Linux does not produce a
+`.github/workflows/ci.yml` runs directly for PRs and manual CI runs. The Release
+workflow calls it for pushes to `main` and for publication retries.
+The Ubuntu job checks Rust formatting once for each commit that CI tests.
+The native matrix runs tests and Clippy on Linux x64, Windows x64, macOS ARM64,
+and macOS x86_64. Linux installs Fontconfig, FreeType, XCB, XKB, and Latin/CJK
+fonts for headless interaction and layout tests with the native text system. These tests need no display server or GPU. Linux does not produce a
 package or verify desktop launch or GPU rendering.
 
 Windows and macOS build native packages and upload a separate artifact for each
@@ -126,10 +128,10 @@ macOS uses its native text system and Metal renderer, and uploads
 `target/ui-smoke/*.png` as separate artifacts, including screenshots available after
 a failed test.
 
-The workflow also accepts `workflow_call` with an exact `revision`. Both the release
-checks and native matrix check out that commit. The Ubuntu release checks validate
-workflow syntax, pending notes, version/lockfile changes, and asset-upload recovery.
-They do not publish tags or Releases.
+When called with a `revision`, both the Ubuntu release checks and the native matrix
+check out that exact commit. The Ubuntu job also checks workflow syntax, pending
+notes, version and lockfile changes, and asset-upload recovery. CI does not
+publish tags or Releases.
 
 ## Release workflow
 
@@ -142,9 +144,10 @@ the application version directly. Add a pending note as described in
 ```mermaid
 flowchart TD
     Push[Push to main] --> PR[Manage release PR from pending notes]
-    Push --> Select[Select an incomplete validated release batch]
+    Push --> Select[Inspect the latest release batch]
     Merge[Owner reviews and merges release PR] --> Push
-    Select --> CI[Check exact commit on Linux, Windows, and both macOS architectures]
+    Select -->|Batch needs publication| CI[Check exact release commit]
+    Select -->|Tip needs separate checks| MainCI[Check the pushed commit]
     CI --> Publish[Publish guarded tag and GitHub Release]
     Publish --> Upload[Upload the five native packages]
 ```
@@ -157,9 +160,12 @@ inspection. The next generated PR removes any legacy `.changenote/releases.json`
 the other generated changes; do not delete it separately.
 
 Inspection verifies both new release commits and historical metadata-only batches.
-Automatic validation runs only when `publication-needed` is true. A manual retry can
-validate an already published batch to recover missing assets. CI checks the selected
-commit with the CLI pinned by that commit's schema, not the latest CLI.
+On a push, CI checks the pushed commit. If inspection finds a batch that needs
+publication, CI also checks the exact release commit. When both commits are the
+same, CI runs only once. If inspection fails, CI still checks the pushed commit but
+does not publish. A manual retry can validate an already published batch to recover
+missing assets. CI uses the CLI pinned by the checked-out commit's schema, not the
+latest CLI.
 
 Publication waits for all checks and native packages for the selected commit.
 Changenote verifies the generated release tree and receives that exact commit through
@@ -168,9 +174,10 @@ fails rather than publishing another commit. Release text comes from the validat
 changelog. Tags and existing release text are not replaced. The same workflow uploads
 the packages; it does not rely on a separate tag or release trigger.
 
-The asset job downloads only the three native-package artifacts from the same run,
-not the UI captures. It verifies the tag's commit and all five nonempty files before
-uploading:
+CI includes the checked commit SHA in artifact names. The asset job downloads only
+the three native-package artifacts for the published commit from the same run. It
+ignores UI captures and packages from other commits. It verifies the tag's commit
+and all five nonempty files before uploading:
 
 - One Windows x64 NSIS installer.
 - A ZIP and DMG for macOS arm64.
@@ -236,8 +243,9 @@ does not change the verified release commit. To recover an unpublished batch:
 3. Let `manage-pr` generate a new Release PR from the restored notes and fixed source.
    Verify the planned version and wait for all native checks before merging it.
 
-Disabling the Release workflow stops automation; unmerged release PRs do not change
-`main`. Do not move tags or edit saved batch data by hand.
+Disabling the Release workflow stops release automation and CI on pushes to `main`.
+PR checks and manual CI runs still work. Unmerged release PRs do not change `main`.
+Do not move tags or edit saved batch data by hand.
 
 Local fixture tests use mocked GitHub commands and isolated Cargo files:
 
