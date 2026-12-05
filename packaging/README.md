@@ -193,7 +193,16 @@ Release selection and native checks always use the built-in token with read-only
    run of **Native checks and packages** on the managed branch.
 
 In either case, repository rules must allow updates to the managed branch and creation
-of release tags. The release workflow validates the exact release commit before publication.
+of release tags. Require these **Native checks and packages** jobs before merging PRs
+into `main`, including generated Release PRs:
+
+- `Release configuration and recovery tests`
+- `x86_64-unknown-linux-gnu`
+- `x86_64-pc-windows-msvc`
+- `aarch64-apple-darwin`
+- `x86_64-apple-darwin`
+
+The release workflow also validates the exact release commit before publication.
 
 ### Manual operation and recovery
 
@@ -202,14 +211,24 @@ Run **Release** from the Actions tab on `main`:
 1. `manage-pr` creates or updates the release PR. It cannot publish.
 2. `retry-publication` selects the latest saved batch, including a completed GitHub
    Release, reruns its exact-commit checks, and retries publication and missing assets.
-   - Use it after a partial upload, failed build, cancellation, or network error.
+   - Use it after a partial upload, cancellation, or transient build or network error.
    - It does not require another version bump and does not run PR management.
    - It cannot recover an older batch after a newer batch replaces it. Finish the
      current release before merging the next release PR.
 
+If validation fails because the selected commit contains a defect, a fix on `main`
+does not change the saved release commit. To recover an unpublished batch:
+
+1. Confirm that its publication run finished and that no tag or GitHub Release exists
+   for the batch. If either exists, stop and inspect the publication state.
+2. Revert the generated Release PR changes as a unit in a recovery PR. This restores
+   the prior version and the consumed notes. Include or merge the code fix before
+   merging another generated Release PR.
+3. Let `manage-pr` generate a new Release PR from the restored notes and fixed source.
+   Verify the planned version and wait for all native checks before merging it.
+
 Disabling the Release workflow stops automation; unmerged release PRs do not change
-`main`. Do not move tags or edit committed batch data for recovery. Inspect conflicts
-and repository state before another attempt.
+`main`. Do not move tags or edit saved batch data by hand.
 
 Local fixture tests use mocked GitHub commands and isolated Cargo files:
 
