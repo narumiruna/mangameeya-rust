@@ -908,7 +908,7 @@ mod tests {
                 reading_mode: ReadingMode::Single,
                 page_index: Some(0),
                 fit_mode: FitMode::Window,
-                app_version: "0.9.0".into(),
+                app_version: env!("CARGO_PKG_VERSION").into(),
             },
             text: "Assess the control".into(),
         }
@@ -1269,10 +1269,15 @@ mod tests {
             {"v":1,"id":item.feedback_id,"type":"feedback","feedback":item},
             {"v":1,"id":"error-1","type":"error","code":BridgeError::CaptureChanged}
         ]);
-        let fixture: Value = serde_json::from_str(include_str!(
+        let mut fixture: Value = serde_json::from_str(include_str!(
             "../../.pi/extensions/mangameeya-dev/fixtures/native-v1.json"
         ))
         .unwrap();
+        for path in ["/1/status/app_version", "/3/feedback/state/app_version"] {
+            *fixture
+                .pointer_mut(path)
+                .expect("fixture app version field") = json!(env!("CARGO_PKG_VERSION"));
+        }
         assert_eq!(native, fixture);
     }
     #[test]
