@@ -1,3 +1,9 @@
+## 0.10.1
+
+### Patch Changes
+
+- Update changenote release automation and preserve validation and retry support for existing release batches.
+
 ## 0.10.0
 
 ### Minor Changes
