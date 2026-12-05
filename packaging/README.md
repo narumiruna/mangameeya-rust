@@ -123,10 +123,13 @@ failure fails the job and blocks publication.
 Windows also runs the silent installer test. macOS jobs set `DEVELOPER_DIR`
 to full Xcode and check the Metal compiler before Cargo builds.
 All platforms run `cargo test --locked --test rendering` against the production UI.
+Each settle keeps all simulated clock ticks and forces a redraw on the first and last
+ticks. GPUI redraws invalidated windows on the intervening ticks.
 Linux uses native text shaping. The Windows headless backend uses a no-op text system.
-macOS uses its native text system and Metal renderer, and uploads
-`target/ui-smoke/*.png` as separate artifacts, including screenshots available after
-a failed test.
+macOS uses its native text system and Metal renderer. Pixel assertions use the
+captured images directly. The test saves them with a fast, lossless PNG filter.
+CI uploads `target/ui-smoke/*.png` as separate artifacts, including screenshots
+available after a failed test.
 
 When called with a `revision`, both the Ubuntu release checks and the native matrix
 check out that exact commit. The Ubuntu job also checks workflow syntax, pending

@@ -30,12 +30,16 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 }
 
 fn settle_windows(cx: &mut HeadlessAppContext, windows: &[AnyWindowHandle]) {
-    for _ in 0..8 {
+    const TICKS: usize = 8;
+    for tick in 0..TICKS {
         cx.advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
-        for window in windows {
-            cx.update_window(*window, |_, window, cx| window.render_frame(cx))
-                .unwrap();
+        // GPUI's test mode redraws invalidated windows between forced frames.
+        if tick == 0 || tick + 1 == TICKS {
+            for window in windows {
+                cx.update_window(*window, |_, window, cx| window.render_frame(cx))
+                    .unwrap();
+            }
         }
     }
     cx.run_until_parked();
@@ -428,13 +432,27 @@ fn snapshot(
 ) -> Option<image::RgbaImage> {
     #[cfg(target_os = "macos")]
     {
+        use image::{
+            ExtendedColorType, ImageEncoder,
+            codecs::png::{CompressionType, FilterType, PngEncoder},
+        };
+        use std::{fs::File, io::BufWriter};
+
         let screenshot = cx
             .capture_screenshot(window)
             .expect("Metal offscreen rendering is required");
         std::fs::create_dir_all("target/ui-smoke").unwrap();
-        screenshot
-            .save(format!("target/ui-smoke/{name}.png"))
+        let file = File::create(format!("target/ui-smoke/{name}.png")).unwrap();
+        let mut output = BufWriter::new(file);
+        PngEncoder::new_with_quality(&mut output, CompressionType::Fast, FilterType::Sub)
+            .write_image(
+                screenshot.as_raw(),
+                screenshot.width(),
+                screenshot.height(),
+                ExtendedColorType::Rgba8,
+            )
             .unwrap();
+        output.flush().unwrap();
         Some(screenshot)
     }
     #[cfg(not(target_os = "macos"))]
