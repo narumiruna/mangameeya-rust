@@ -28,7 +28,7 @@ impl Render for PointerProbe {
                     .child(self.picker.mark(super::super::developer_session::metadata(
                         "probe",
                         "Probe",
-                        "src/ui/tests/developer_browser.rs",
+                        "crates/app/src/ui/tests/developer_browser.rs",
                         crate::developer::TargetKind::Element,
                     )))
                     .child(

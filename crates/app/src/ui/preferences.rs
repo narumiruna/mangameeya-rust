@@ -208,7 +208,7 @@ impl PreferencesView {
             picker.mark(super::developer_session::metadata(
                 id,
                 label,
-                "src/ui/preferences.rs::PreferencesView",
+                "crates/app/src/ui/preferences.rs::PreferencesView",
                 crate::developer::TargetKind::Element,
             ))
         })
@@ -757,7 +757,7 @@ impl PreferencesView {
                     picker.mark(super::developer_session::metadata(
                         format!("language-{}", choice.code()),
                         choice.native_name(),
-                        "src/ui/preferences.rs::general",
+                        "crates/app/src/ui/preferences.rs::general",
                         crate::developer::TargetKind::Element,
                     ))
                 }))

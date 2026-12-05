@@ -5,7 +5,7 @@ pub mod browser;
 pub mod developer;
 mod file_tree;
 pub mod i18n;
-pub mod imaging;
+pub use mangameeya_media::imaging;
 pub mod instance;
 pub mod reader;
 pub mod release_check;

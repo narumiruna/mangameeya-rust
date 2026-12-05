@@ -102,7 +102,7 @@ fn output_directory() -> Result<PathBuf> {
             .tempdir()?
             .keep()
     };
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize()?;
+    let repository = repository_root().canonicalize()?;
     if output.starts_with(repository) {
         fs::remove_dir(&output)?;
         anyhow::bail!("Capture artifacts must be outside the repository");
@@ -110,10 +110,14 @@ fn output_directory() -> Result<PathBuf> {
     Ok(output)
 }
 
+fn repository_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
 fn git_output(arguments: &[&str]) -> Option<String> {
     let result = Command::new("git")
         .arg("-C")
-        .arg(env!("CARGO_MANIFEST_DIR"))
+        .arg(repository_root())
         .args(arguments)
         .output()
         .ok()?;

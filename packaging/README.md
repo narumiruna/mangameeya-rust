@@ -85,7 +85,7 @@ cargo check --locked --all-targets --target x86_64-pc-windows-msvc
 
 ## Launch IPC
 
-`src/instance.rs` holds a per-user `fs2` lock and listens only on an ephemeral IPv4
+`crates/app/src/instance.rs` holds a per-user `fs2` lock and listens only on an ephemeral IPv4
 loopback port. A 256-bit OS-generated token authenticates launch requests. The endpoint
 file is private on Unix; Windows inherits the user's profile ACL. Tokens are not logged.
 Before forwarding on Windows, the second process requests foreground activation
@@ -112,17 +112,20 @@ without starting another process. The UI handles these native events separately.
 `.github/workflows/ci.yml` runs directly for PRs and manual CI runs. The Release
 workflow calls it for pushes to `main` and for publication retries.
 The Ubuntu job checks Rust formatting once for each commit that CI tests.
-The native matrix runs tests and Clippy on Linux x64, Windows x64, macOS ARM64,
-and macOS x86_64. Linux installs Fontconfig, FreeType, XCB, XKB, and Latin/CJK
-fonts for headless interaction and layout tests with the native text system. These tests need no display server or GPU. Linux does not produce a
-package or verify desktop launch or GPU rendering.
+The native matrix runs tests and Clippy for all workspace members on Linux x64,
+Windows x64, macOS ARM64, and macOS x86_64. Linux installs Fontconfig, FreeType,
+XCB, XKB, and Latin/CJK fonts for headless interaction and layout tests with the
+native text system. These tests need no display server or GPU. Linux does not
+produce a package or verify desktop launch or GPU rendering.
 
 Windows and macOS build native packages and upload a separate artifact for each
 target. If the upload fails, the job retries once without rebuilding. A second
 failure fails the job and blocks publication.
 Windows also runs the silent installer test. macOS jobs set `DEVELOPER_DIR`
 to full Xcode and check the Metal compiler before Cargo builds.
-All platforms run `cargo test --locked --test rendering` against the production UI.
+All platforms run `cargo test --locked -p mangameeya-rust --test rendering` against
+the production UI. To test the media library without GPUI Kit, run
+`cargo test --locked -p mangameeya-media` from the repository root.
 Each settle keeps all simulated clock ticks and forces a redraw on the first and last
 ticks. GPUI redraws invalidated windows on the intervening ticks.
 Linux uses native text shaping. The Windows headless backend uses a no-op text system.
@@ -140,9 +143,9 @@ publish tags or Releases.
 
 `.github/workflows/release.yml` uses changenote CLI v0.15.0 and
 `changenote/action` v0.4.0, pinned to `b5a808ce21642ccc01587dc66fd34ce522b74da9`.
-Its package configuration reads the root `Cargo.toml`; normal changes do not edit
-the application version directly. Add a pending note as described in
-[the note guide](../.changenote/README.md).
+The current workspace defines the application version in `crates/app/Cargo.toml`.
+Do not edit this version directly. Add a pending note as described in [the note
+guide](../.changenote/README.md).
 
 ```mermaid
 flowchart TD
@@ -156,11 +159,11 @@ flowchart TD
 ```
 
 On an ordinary push to `main`, PR management and read-only inspection run independently.
-PR management updates `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md` and removes consumed
-notes on `changenote-release/main`. It never merges its PR. Pending notes alone do not
-publish a release. Review and merge the generated PR to make its batch available for
-inspection. The next generated PR removes any legacy `.changenote/releases.json` with
-the other generated changes; do not delete it separately.
+PR management updates `crates/app/Cargo.toml`, the root `Cargo.lock` and
+`CHANGELOG.md`, and removes consumed notes on `changenote-release/main`. It never
+merges its PR. Pending notes alone do not publish a release. Review and merge the
+generated PR to make its batch available for inspection. The next generated PR
+removes any legacy `.changenote/releases.json`. Do not delete it separately.
 
 Inspection verifies both new release commits and historical metadata-only batches.
 On a push, CI checks the pushed commit. If inspection finds a batch that needs

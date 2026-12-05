@@ -1,0 +1,21 @@
+[package]
+name = "mangameeya-media"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Comic archive reading and bounded image decoding for MangaMeeya Rust"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp"] }
+natord = "1.0.9"
+rars = "0.9.3"
+same-file = "1.0"
+zip = { version = "8.2", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma", "xz"] }
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints]
+workspace = true

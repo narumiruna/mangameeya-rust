@@ -201,7 +201,7 @@ OS 標題列與原生檔案對話框不提供精確元素選取。
 已驗證 Pi 1.6.0 與 Bun 1.3.14。Extension 測試：
 `bun test ./.pi/extensions/mangameeya-dev/`。非互動式 `smoke.ts` 的最後一個參數為本機 Pi package
 目錄，使用本機 stub provider，不呼叫付費模型。原生 API 驗證方式見
-[production probe](examples/support/developer_probe-production/README.md)。
+[production probe](crates/app/examples/support/developer_probe-production/README.md)。
 
 ### 縮放與頁碼
 
@@ -274,10 +274,12 @@ GPUI 元件文字會使用對應的 locale；GPUI 未提供的元件字串（包
 
 ```sh
 cargo fmt --all -- --check
-cargo test --locked --all-features
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --test rendering
+cargo test --workspace --locked --all-features
+cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+cargo test --locked -p mangameeya-rust --test rendering
 ```
+
+若只要測試媒體處理函式庫、不建置 GPUI Kit，請執行 `cargo test --locked -p mangameeya-media`。
 
 一般測試涵蓋封存檔、排序、安全限制、匯出、設定、EXIF、動畫、閱讀狀態、launch IPC 及 GPUI 控制項互動。
 `rendering` 使用正式 `ReaderView`，操作原生鍵盤與滑鼠事件。在 macOS 會以真實 Metal renderer 檢查像素，將圖片寫入 `target/ui-smoke/`，不需要螢幕錄製權限。
@@ -325,14 +327,15 @@ Windows job 另以 silent install／uninstall 測試全部 11 個檔案關聯及
 
 ## 結構
 
-- `src/book.rs`：圖片、資料夾、ZIP／RAR、目錄瀏覽與安全匯出。
-- `src/reader.rs`：閱讀狀態、導航與版面計算。
-- `src/imaging.rs`：受限解碼、EXIF、動畫與像素處理。
-- `src/settings.rs`：使用者設定、atomic save 與損壞資料保護。
-- `src/i18n.rs`：English、日本語與正體中文的完整介面翻譯及安全參數替換。
-- `src/instance.rs`：單一程序與經驗證的 launch forwarding。
-- `src/ui.rs`、`src/ui/tests.rs`：GPUI Kit 視窗、背景載入、texture tiles 與互動測試。
-- `packaging/`：雙平台原生套件；`tests/`：封存 fixture 與原生渲染測試。
+- `crates/media/src/book.rs`：圖片、資料夾、ZIP／RAR、目錄瀏覽與安全匯出。
+- `crates/app/src/reader.rs`：閱讀狀態、導航與版面計算。
+- `crates/media/src/imaging.rs`：受限解碼、EXIF、動畫與像素處理。
+- `crates/app/src/settings.rs`：使用者設定、atomic save 與損壞資料保護。
+- `crates/app/src/i18n.rs`：English、日本語與正體中文的完整介面翻譯及安全參數替換。
+- `crates/app/src/instance.rs`：單一程序與經驗證的 launch forwarding。
+- `crates/app/src/ui.rs`、`crates/app/src/ui/tests.rs`：GPUI Kit 視窗、背景載入、texture tiles 與互動測試。
+- `crates/app/tests/`：原生渲染測試；`crates/media/tests/`：封存檔測試資料。
+- `packaging/`：原生套件；`tests/`：發布與更新元件檢查。
 
 ## 授權
 

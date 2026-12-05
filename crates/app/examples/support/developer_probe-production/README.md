@@ -4,14 +4,14 @@
 
 Verified on native Windows with GPUI Kit 0.9.0, GPUI Pre 0.3.11, release profile, and scale factor 1.25. The executable opens two independent Kit Root windows and exits after pointer dispatch and assertions. No manual input is required.
 
-The root package enables `test-support` through a dev-dependency, including for examples. This independent package builds the same fixture without that feature. Its lockfile makes this additional check repeatable. No test-support API is used by either build.
+The app package enables `test-support` through a dev-dependency, including for examples. This independent package builds the same fixture without that feature. Its lockfile makes this additional check repeatable. No test-support API is used by either build.
 
 Run from the repository root in WSL:
 
 ```sh
-cargo.exe build --release --locked --example developer_probe
-cargo.exe tree --locked --manifest-path examples/support/developer_probe-production/Cargo.toml -e features > target/developer-probe-production-features.log
-cargo.exe build --release --locked --manifest-path examples/support/developer_probe-production/Cargo.toml --target-dir target
+cargo.exe build --release --locked -p mangameeya-rust --example developer_probe
+cargo.exe tree --locked --manifest-path crates/app/examples/support/developer_probe-production/Cargo.toml -e features > target/developer-probe-production-features.log
+cargo.exe build --release --locked --manifest-path crates/app/examples/support/developer_probe-production/Cargo.toml --target-dir target
 rm -f target/developer-probe-runtime.log
 timeout 30s target/release/developer-probe-production.exe
 ```

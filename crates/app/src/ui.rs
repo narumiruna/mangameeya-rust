@@ -2188,10 +2188,11 @@ impl ReaderView {
             .when(self.developer.reader_picker.is_some(), |button| {
                 button.relative().block_mouse_except_scroll()
             })
-            .children(
-                self.developer
-                    .marker(id, label, "src/ui.rs::ReaderView::command_button"),
-            )
+            .children(self.developer.marker(
+                id,
+                label,
+                "crates/app/src/ui.rs::ReaderView::command_button",
+            ))
             .disabled(self.reading_command_blocked(command))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.perform(command, window, cx);
@@ -2360,7 +2361,7 @@ impl ReaderView {
                             .children(self.developer.marker(
                                 "zoom-trigger",
                                 language.text(Text::Zoom),
-                                "src/ui.rs::ReaderView::render_zoom_control",
+                                "crates/app/src/ui.rs::ReaderView::render_zoom_control",
                             ))
                             .small()
                             .outline()
@@ -2709,7 +2710,7 @@ impl ReaderView {
                     .children(self.developer.marker(
                         format!("menu-{group}"),
                         language.text(label),
-                        "src/ui.rs::ReaderView::render_chrome",
+                        "crates/app/src/ui.rs::ReaderView::render_chrome",
                     ))
                     .small()
                     .ghost()
@@ -2991,7 +2992,7 @@ impl ReaderView {
                             SidebarMode::Recent => "sidebar-recent",
                         },
                         label,
-                        "src/ui.rs::ReaderView::render_sidebar",
+                        "crates/app/src/ui.rs::ReaderView::render_sidebar",
                     ))
                     .small()
                     .ghost()
@@ -3076,7 +3077,7 @@ impl ReaderView {
                             .children(self.developer.marker(
                                 format!("recent-{index}"),
                                 language.text(Text::Recent),
-                                "src/ui.rs::ReaderView::render_sidebar",
+                                "crates/app/src/ui.rs::ReaderView::render_sidebar",
                             ))
                             .ghost()
                             .accessibility_label(name.clone())
@@ -3109,7 +3110,7 @@ impl ReaderView {
                 picker.mark(developer_session::metadata(
                     "sidebar",
                     language.text(Text::Sidebar),
-                    "src/ui.rs::ReaderView::render_sidebar",
+                    "crates/app/src/ui.rs::ReaderView::render_sidebar",
                     crate::developer::TargetKind::Region,
                 ))
             }))
@@ -3229,7 +3230,7 @@ impl ReaderView {
                 .children(self.developer.marker(
                     format!("thumbnail-{index}"),
                     language.text(Text::Thumbnails),
-                    "src/ui.rs::ReaderView::thumbnail",
+                    "crates/app/src/ui.rs::ReaderView::thumbnail",
                 ))
                 .ghost()
                 .w_full()
@@ -3518,7 +3519,7 @@ impl ReaderView {
                 picker.mark(developer_session::metadata(
                     "inspector",
                     language.text(Text::Tools),
-                    "src/ui.rs::ReaderView::render_inspector",
+                    "crates/app/src/ui.rs::ReaderView::render_inspector",
                     crate::developer::TargetKind::Region,
                 ))
             }))
@@ -3758,7 +3759,7 @@ impl ReaderView {
                 picker.mark(developer_session::metadata(
                     "reading-canvas",
                     language.text(Text::ReadingArea),
-                    "src/ui.rs::ReaderView::render_viewer",
+                    "crates/app/src/ui.rs::ReaderView::render_viewer",
                     crate::developer::TargetKind::Region,
                 ))
             }))
@@ -3946,7 +3947,7 @@ impl ReaderView {
                     .children(self.developer.marker(
                         "info-trigger",
                         language.text(Text::PageInformation),
-                        "src/ui.rs::ReaderView::render_status",
+                        "crates/app/src/ui.rs::ReaderView::render_status",
                     ))
                     .small()
                     .ghost()

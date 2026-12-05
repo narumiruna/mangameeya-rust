@@ -25,8 +25,9 @@ also apply before 1.0.0. Documentation and test changes without release impact n
 no note. Do not use empty notes as exemptions. Commit the note with the change.
 Only top-level note files are consumed; this README is ignored.
 
-`Cargo.toml` is the application version source. The Release workflow manages the
-version PR, Cargo lockfile, changelog, and note removal. Multiple notes for one
+`crates/app/Cargo.toml` is the application version source. The Release workflow
+manages the version PR, root `Cargo.lock`, root `CHANGELOG.md`, and note removal.
+It does not release the internal `mangameeya-media` crate. Multiple notes for one
 package produce one version bump at the highest requested level.
 
 The next generated version PR removes the legacy `.changenote/releases.json` if it

@@ -38,7 +38,7 @@ try {
     }
     $numericVersion = '{0}.{1}.{2}.0' -f $Matches[1], $Matches[2], $Matches[3]
     $target = Join-Path $root 'target'
-    & cargo build --locked --release --bin mangameeya-rust --target-dir $target
+    & cargo build --locked --release -p mangameeya-rust --bin mangameeya-rust --target-dir $target
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed.' }
 
     $executable = Join-Path $target 'release/mangameeya-rust.exe'
