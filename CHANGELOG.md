@@ -1,3 +1,13 @@
+## 0.10.0
+
+### Minor Changes
+
+- Add a saved File browser preference to keep the scroll anchor, return to the top, or keep the scroll offset after manual sorting.
+
+- Add an opt-in developer mode with native UI feedback and project-local Pi log tools.
+
+- Discover local developer-mode instances from Pi and pair them with explicit approval in the application.
+
 ## 0.9.0
 
 ### Minor Changes
