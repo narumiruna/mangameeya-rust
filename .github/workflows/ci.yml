@@ -35,8 +35,15 @@ jobs:
         run: |
           bash -n packaging/upload-release.sh
           shellcheck packaging/upload-release.sh
-      - name: Install pinned changenote CLI
-        run: cargo install --git https://github.com/narumiruna/changenote --rev f4423760122463bf03a8d161c6f0bc4173afb6e0 --locked
+      - name: Install changenote CLI pinned by the checked-out schema
+        run: |
+          schema=$(jq -er '."$schema"' .changenote/config.json)
+          pattern='^https://raw\.githubusercontent\.com/(changenote|narumiruna)/changenote/([0-9a-f]{40})/schema\.json$'
+          if [[ ! $schema =~ $pattern ]]; then
+            echo 'Set the schema URL to schema.json at a full changenote CLI commit SHA.' >&2
+            exit 1
+          fi
+          cargo install --git https://github.com/changenote/changenote --rev "${BASH_REMATCH[2]}" --locked changenote
       - name: Prepare offline Cargo version updates
         run: cargo fetch --locked
       - name: Validate pending release notes

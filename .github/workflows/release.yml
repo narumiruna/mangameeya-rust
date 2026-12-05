@@ -14,9 +14,6 @@ on:
 permissions:
   contents: read
 
-env:
-  CHANGENOTE_RUST_TOOLCHAIN: '1.99.1'
-
 jobs:
   manage-pr:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.operation == 'manage-pr')
@@ -32,12 +29,17 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: narumiruna/changenote/release@f4423760122463bf03a8d161c6f0bc4173afb6e0 # v0.10.0
+      - uses: changenote/action/prepare@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         with:
           operation: manage-pr
+          version: v0.15.0
+          base-branch: main
+          rust-toolchain: '1.99.1'
+      - uses: changenote/action/manage-pr@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
+        with:
+          version: v0.15.0
           github-token: ${{ secrets.PAT_TOKEN || github.token }}
           base-branch: main
-          rust-toolchain: ${{ env.CHANGENOTE_RUST_TOOLCHAIN }}
           commit-message: 'chore(release): version MangaMeeya Rust'
           pr-title: 'chore(release): version MangaMeeya Rust'
 
@@ -46,22 +48,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      release-commit: ${{ steps.select.outputs.release-commit }}
+      release-commit: ${{ steps.inspect.outputs.release-commit }}
+      publication-needed: ${{ steps.inspect.outputs.publication-needed }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: narumiruna/changenote/release@f4423760122463bf03a8d161c6f0bc4173afb6e0 # v0.10.0
-        id: select
+      - uses: changenote/action/prepare@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         with:
-          operation: select
+          operation: inspect
+          version: v0.15.0
           base-branch: main
-          retry: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'retry-publication' }}
-          rust-toolchain: ${{ env.CHANGENOTE_RUST_TOOLCHAIN }}
+          rust-toolchain: '1.99.1'
+      - uses: changenote/action/inspect@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
+        id: inspect
+        with:
+          version: v0.15.0
+          base-branch: main
 
   validate:
     needs: select
-    if: needs.select.outputs.release-commit != ''
+    if: >-
+      needs.select.outputs.release-commit != '' &&
+      (needs.select.outputs.publication-needed == 'true' ||
+       (github.event_name == 'workflow_dispatch' && inputs.operation == 'retry-publication'))
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
@@ -86,14 +96,20 @@ jobs:
         with:
           ref: ${{ needs.select.outputs.release-commit }}
           persist-credentials: false
-      - uses: narumiruna/changenote/release@f4423760122463bf03a8d161c6f0bc4173afb6e0 # v0.10.0
-        id: publish
+      - uses: changenote/action/prepare@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         with:
           operation: publish
+          version: v0.15.0
+          base-branch: main
+          expected-release-commit: ${{ needs.select.outputs.release-commit }}
+          rust-toolchain: '1.99.1'
+      - uses: changenote/action/publish@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
+        id: publish
+        with:
+          version: v0.15.0
           github-token: ${{ secrets.PAT_TOKEN || github.token }}
           base-branch: main
           expected-release-commit: ${{ needs.select.outputs.release-commit }}
-          rust-toolchain: ${{ env.CHANGENOTE_RUST_TOOLCHAIN }}
 
   assets:
     needs: publish

@@ -131,10 +131,11 @@ They do not publish tags or Releases.
 
 ## Release workflow
 
-`.github/workflows/release.yml` uses changenote v0.10.0, pinned to
-`f4423760122463bf03a8d161c6f0bc4173afb6e0`. Its package configuration reads the root
-`Cargo.toml`; normal changes do not edit the application version directly. Add a
-pending note as described in [the note guide](../.changenote/README.md).
+`.github/workflows/release.yml` uses changenote CLI v0.15.0 and
+`changenote/action` v0.4.0, pinned to `b5a808ce21642ccc01587dc66fd34ce522b74da9`.
+Its package configuration reads the root `Cargo.toml`; normal changes do not edit
+the application version directly. Add a pending note as described in
+[the note guide](../.changenote/README.md).
 
 ```mermaid
 flowchart TD
@@ -146,11 +147,17 @@ flowchart TD
     Publish --> Upload[Upload the five native packages]
 ```
 
-On an ordinary push to `main`, PR management and read-only selection run independently.
-PR management updates `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, the saved release
-batch, and consumed notes on a managed branch. It never merges its PR. No saved batch,
-or a fully published batch, selects no work. Pending notes alone do not publish a
-release. Review and merge the generated PR to make its batch available for selection.
+On an ordinary push to `main`, PR management and read-only inspection run independently.
+PR management updates `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md` and removes consumed
+notes on `changenote-release/main`. It never merges its PR. Pending notes alone do not
+publish a release. Review and merge the generated PR to make its batch available for
+inspection. The next generated PR removes any legacy `.changenote/releases.json` with
+the other generated changes; do not delete it separately.
+
+Inspection verifies both new release commits and historical metadata-only batches.
+Automatic validation runs only when `publication-needed` is true. A manual retry can
+validate an already published batch to recover missing assets. CI checks the selected
+commit with the CLI pinned by that commit's schema, not the latest CLI.
 
 Publication waits for all checks and native packages for the selected commit.
 Changenote verifies the generated release tree and receives that exact commit through
@@ -209,7 +216,7 @@ The release workflow also validates the exact release commit before publication.
 Run **Release** from the Actions tab on `main`:
 
 1. `manage-pr` creates or updates the release PR. It cannot publish.
-2. `retry-publication` selects the latest saved batch, including a completed GitHub
+2. `retry-publication` selects the latest verified batch, including a completed GitHub
    Release, reruns its exact-commit checks, and retries publication and missing assets.
    - Use it after a partial upload, cancellation, or transient build or network error.
    - It does not require another version bump and does not run PR management.
@@ -217,7 +224,7 @@ Run **Release** from the Actions tab on `main`:
      current release before merging the next release PR.
 
 If validation fails because the selected commit contains a defect, a fix on `main`
-does not change the saved release commit. To recover an unpublished batch:
+does not change the verified release commit. To recover an unpublished batch:
 
 1. Confirm that its publication run finished and that no tag or GitHub Release exists
    for the batch. If either exists, stop and inspect the publication state.
