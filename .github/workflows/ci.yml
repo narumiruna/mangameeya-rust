@@ -151,12 +151,23 @@ jobs:
         run: bash packaging/macos/build.sh '${{ matrix.target }}'
 
       - name: Upload native packages
+        id: upload-native-packages
         if: runner.os == 'Windows' || runner.os == 'macOS'
+        continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.artifact_name }}-${{ inputs.revision || github.sha }}
-          path: ${{ matrix.artifact_paths }}
+          name: &native-package-name ${{ matrix.artifact_name }}-${{ inputs.revision || github.sha }}
+          path: &native-package-path ${{ matrix.artifact_paths }}
           if-no-files-found: error
+
+      - name: Retry native package upload
+        if: ${{ !cancelled() && steps.upload-native-packages.outcome == 'failure' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: *native-package-name
+          path: *native-package-path
+          if-no-files-found: error
+          overwrite: true
 
       - name: Upload macOS UI smoke screenshots
         if: always() && runner.os == 'macOS'
