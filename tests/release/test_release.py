@@ -407,6 +407,12 @@ class ChangenoteVersionTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(contents)
 
+            legacy_batch = fixture / ".changenote/releases.json"
+            legacy_batch.write_text(json.dumps([{
+                "package": PACKAGE, "old_version": "0.1.0", "version": "0.1.1",
+                "bump": "patch", "tag": "v0.1.1",
+            }]))
+
             def run_changenote(*arguments):
                 result = subprocess.run(
                     [executable, *arguments], cwd=fixture, text=True,
@@ -441,7 +447,7 @@ class ChangenoteVersionTests(unittest.TestCase):
                 self.assertEqual({key: release[key] for key in expected}, expected)
                 self.assertTrue(release["notes"])
 
-                run_changenote("version")
+                self.assertEqual(json.loads(run_changenote("version")), plan)
                 expected_manifest = copy.deepcopy(before_manifest)
                 expected_manifest["package"]["version"] = version
                 self.assertEqual(tomllib.loads((fixture / "Cargo.toml").read_text()),
@@ -454,8 +460,7 @@ class ChangenoteVersionTests(unittest.TestCase):
                 root_entries[0]["version"] = version
                 self.assertEqual(tomllib.loads((fixture / "Cargo.lock").read_text()),
                                  expected_lock, "Dependency resolutions changed")
-                self.assertEqual(json.loads((fixture / ".changenote/releases.json").read_text()),
-                                 [expected])
+                self.assertFalse(legacy_batch.exists(), "Versioning left a legacy batch file")
                 changelog = (fixture / "CHANGELOG.md").read_text()
                 self.assertIn(version, changelog)
                 for note in release["notes"]:
@@ -480,7 +485,7 @@ class ChangenoteVersionTests(unittest.TestCase):
                 )
                 return path
 
-            self.assertEqual(run_changenote("--version").strip(), "changenote 0.10.0")
+            self.assertEqual(run_changenote("--version").strip(), "changenote 0.15.0")
             note_paths = [path.relative_to(ROOT) for path in pending]
             if not note_paths:
                 # Release-candidate CI runs after the real source notes are consumed.

@@ -1,13 +1,15 @@
 # Application release notes
 
-Use changenote v0.10.0 at commit `f4423760122463bf03a8d161c6f0bc4173afb6e0`.
-The Action and CLI pins must stay compatible.
+Use changenote CLI v0.15.0 at commit `1e54e8af4f142c1f169565c6c49c0bfe92fbd7f3`.
+Keep the CLI commit in `config.json`'s `$schema` aligned with the CLI version in
+`.github/workflows/release.yml`. CI builds the CLI from the schema commit of the
+checkout under test, including when it validates an older release.
 
 Install the CLI:
 
 ```sh
-cargo install --git https://github.com/narumiruna/changenote \
-  --rev f4423760122463bf03a8d161c6f0bc4173afb6e0 --locked
+cargo install --git https://github.com/changenote/changenote \
+  --rev 1e54e8af4f142c1f169565c6c49c0bfe92fbd7f3 --locked changenote
 ```
 
 For a change that affects users or release packages, add a note:
@@ -23,10 +25,13 @@ also apply before 1.0.0. Documentation and test changes without release impact n
 no note. Do not use empty notes as exemptions. Commit the note with the change.
 Only top-level note files are consumed; this README is ignored.
 
-`Cargo.toml` is the version source. Do not add a second VERSION file or update
-`.changenote/releases.json` by hand. The Release workflow manages the version PR,
-Cargo lockfile update, changelog, release batch, and note removal. Multiple notes
-for one package produce one version bump at the highest requested level.
+`Cargo.toml` is the application version source. The Release workflow manages the
+version PR, Cargo lockfile, changelog, and note removal. Multiple notes for one
+package produce one version bump at the highest requested level.
+
+The next generated version PR removes the legacy `.changenote/releases.json` if it
+is present. Do not edit or remove it as part of a tool upgrade. New releases use the
+Action's verified `release-commit` and `releases` outputs instead of that file.
 
 See [the release workflow guide](../packaging/README.md#release-workflow) for setup,
 publication, retries, package signing limits, and release authentication.
