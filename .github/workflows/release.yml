@@ -14,10 +14,6 @@ on:
 permissions:
   contents: read
 
-env:
-  CHANGENOTE_VERSION: v0.15.0
-  CHANGENOTE_RUST_TOOLCHAIN: '1.99.1'
-
 jobs:
   manage-pr:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.operation == 'manage-pr')
@@ -36,12 +32,12 @@ jobs:
       - uses: changenote/action/prepare@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         with:
           operation: manage-pr
-          version: ${{ env.CHANGENOTE_VERSION }}
+          version: v0.15.0
           base-branch: main
-          rust-toolchain: ${{ env.CHANGENOTE_RUST_TOOLCHAIN }}
+          rust-toolchain: '1.99.1'
       - uses: changenote/action/manage-pr@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         with:
-          version: ${{ env.CHANGENOTE_VERSION }}
+          version: v0.15.0
           github-token: ${{ secrets.PAT_TOKEN || github.token }}
           base-branch: main
           commit-message: 'chore(release): version MangaMeeya Rust'
@@ -61,13 +57,13 @@ jobs:
       - uses: changenote/action/prepare@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         with:
           operation: inspect
-          version: ${{ env.CHANGENOTE_VERSION }}
+          version: v0.15.0
           base-branch: main
-          rust-toolchain: ${{ env.CHANGENOTE_RUST_TOOLCHAIN }}
+          rust-toolchain: '1.99.1'
       - uses: changenote/action/inspect@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         id: inspect
         with:
-          version: ${{ env.CHANGENOTE_VERSION }}
+          version: v0.15.0
           base-branch: main
 
   validate:
@@ -103,14 +99,14 @@ jobs:
       - uses: changenote/action/prepare@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         with:
           operation: publish
-          version: ${{ env.CHANGENOTE_VERSION }}
+          version: v0.15.0
           base-branch: main
           expected-release-commit: ${{ needs.select.outputs.release-commit }}
-          rust-toolchain: ${{ env.CHANGENOTE_RUST_TOOLCHAIN }}
+          rust-toolchain: '1.99.1'
       - uses: changenote/action/publish@b5a808ce21642ccc01587dc66fd34ce522b74da9 # v0.4.0
         id: publish
         with:
-          version: ${{ env.CHANGENOTE_VERSION }}
+          version: v0.15.0
           github-token: ${{ secrets.PAT_TOKEN || github.token }}
           base-branch: main
           expected-release-commit: ${{ needs.select.outputs.release-commit }}
