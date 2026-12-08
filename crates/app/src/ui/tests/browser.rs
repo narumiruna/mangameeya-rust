@@ -996,7 +996,7 @@ fn failed_grid_open_keeps_book_query_selection_and_browser_mode(cx: &mut TestApp
             Some(broken.canonicalize().unwrap())
         );
         assert!(view.message_error);
-        assert!(!view.opening);
+        assert!(view.opening.is_none());
     });
     press(&fixture, "escape", cx);
     fixture.view.read_with(cx, |view, _| {
@@ -1038,7 +1038,7 @@ fn resume_and_close_reject_book_and_listing_results_from_older_intents(cx: &mut 
                 view.listing.as_ref().map(|listing| listing.path.clone()),
                 listing
             );
-            assert!(!view.opening);
+            assert!(view.opening.is_none());
             if close {
                 assert!(view.reader.book.is_none());
                 assert_eq!(view.content_mode, ContentMode::Browsing);

@@ -107,7 +107,7 @@ fn explicit_launch_wins_over_startup_resume_even_when_delivered_late(cx: &mut Te
         fixture.view.update(cx, |view, cx| {
             let initial_revision = view.open_revision;
             view.tick(window, cx);
-            assert!(view.opening);
+            assert_eq!(view.opening, Some(OpenSource::StartupResume));
             assert_eq!(view.open_revision, initial_revision + 1);
             fixture.sender.send(vec![old.join("1.png")]).unwrap();
             view.tick(window, cx);
@@ -161,6 +161,53 @@ fn opting_out_or_clearing_history_does_not_remove_manual_reading_progress(cx: &m
 }
 
 #[gpui_kit::test]
+fn clearing_history_cancels_a_pending_startup_resume_but_not_an_explicit_open(
+    cx: &mut TestAppContext,
+) {
+    for explicit in [false, true] {
+        let fixture = fixture(cx);
+        let path = book(&fixture, "comic", 4).canonicalize().unwrap();
+        fixture.view.update(cx, |view, _| {
+            view.reader.settings.add_recent(&path);
+            view.reader.settings.positions.insert(path.clone(), 3);
+        });
+        let paths = if explicit { vec![path.clone()] } else { vec![] };
+        let fixture = restart(fixture, paths, cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture.view.update(cx, |view, cx| {
+                view.tick(window, cx);
+                let source = if explicit {
+                    OpenSource::External
+                } else {
+                    OpenSource::StartupResume
+                };
+                assert_eq!(view.opening, Some(source));
+                view.perform(Command::ClearHistory, window, cx);
+                assert!(view.reader.settings.recent.is_empty());
+                assert_eq!(view.opening, explicit.then_some(source));
+            });
+        })
+        .unwrap();
+        pump(&fixture, cx);
+        if explicit {
+            assert_reading(&fixture, &path, 3, cx);
+        } else {
+            fixture.view.read_with(cx, |view, _| {
+                assert!(view.reader.book.is_none());
+                assert_eq!(view.content_mode, ContentMode::Browsing);
+                assert_eq!(view.message_translation.0, Text::Ready);
+                assert!(view.listing.is_some());
+                assert!(view.reader.settings.recent.is_empty());
+            });
+            let saved =
+                AppSettings::load_from(&fixture.directory.path().join("settings.json")).unwrap();
+            assert!(saved.recent.is_empty());
+            assert_eq!(saved.positions[&path], 3);
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn missing_startup_book_leaves_history_unchanged_without_retry(cx: &mut TestAppContext) {
     let fixture = fixture(cx);
     let older = book(&fixture, "older", 2).canonicalize().unwrap();
@@ -188,7 +235,7 @@ fn missing_startup_book_leaves_history_unchanged_without_retry(cx: &mut TestAppC
     fixture.view.read_with(cx, |view, _| {
         assert!(view.reader.book.is_none());
         assert_eq!(view.content_mode, ContentMode::Browsing);
-        assert!(view.message_error && !view.opening);
+        assert!(view.message_error && view.opening.is_none());
         assert_eq!(view.open_revision, initial_revision + 1);
         assert_eq!(view.reader.settings, expected);
     });

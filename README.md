@@ -158,7 +158,7 @@ Closing the reader or choosing **Quit** closes both windows and exits the applic
 
 When you start the app without specifying a file or folder, it opens the most recent comic at its saved page. This is on by default. To start in the browser instead, turn off **Preferences → General settings → Resume reading on startup**. **Remember reading position** must also be on for automatic resume.
 
-A file or folder you open to start the app takes priority. If no page is saved for the most recent comic, the app starts in the browser. If the comic is missing or cannot open, the app shows an error and does not try another comic. **Clear history** stops automatic resume until you open a comic again; it does not delete saved page positions.
+A file or folder you open to start the app takes priority. If no page is saved for the most recent comic, the app starts in the browser. If the comic is missing or cannot open, the app shows an error and does not try another comic. **Clear history** cancels a pending automatic resume and stops automatic resume until you open a comic again. It does not cancel an explicit open or delete saved page positions.
 
 Only the off setting is stored as `preferences.resume_on_startup: false`. Before using an older build that does not support this setting, close the app and back up `settings.json`. Remove only `resume_on_startup` from `preferences` in the working copy. Keep reading positions, bookmarks, and other settings.
 

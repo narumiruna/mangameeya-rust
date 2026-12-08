@@ -258,7 +258,7 @@ fn failed_read_retains_book_source_sidebar_query_and_selection(cx: &mut TestAppC
             Some(root.join("2.png").as_path())
         );
         assert!(view.message_error);
-        assert!(!view.opening);
+        assert!(view.opening.is_none());
     });
     assert_eq!(std::fs::read(broken).unwrap(), b"not an archive\0\xff");
 }
@@ -882,7 +882,7 @@ fn rapid_navigation_and_close_reject_stale_directory_and_book_results(cx: &mut T
         assert!(view.files_ui.source.is_none());
         assert!(view.files_ui.model.pending_navigation().is_none());
         assert!(view.reader.book.is_none());
-        assert!(!view.opening);
+        assert!(view.opening.is_none());
         assert_eq!(view.content_mode, ContentMode::Browsing);
     });
 }

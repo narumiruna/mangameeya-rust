@@ -158,6 +158,7 @@ enum ContentMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OpenSource {
     External,
+    StartupResume,
     CentralBrowser,
     Sidebar,
 }
@@ -371,7 +372,7 @@ pub struct ReaderView {
     image_revision: u64,
     open_revision: u64,
     listing_revision: u64,
-    opening: bool,
+    opening: Option<OpenSource>,
     listing: Option<DirectoryListing>,
     listing_error: Option<String>,
     continuous: ListState,
@@ -586,7 +587,7 @@ impl ReaderView {
             image_revision: 0,
             open_revision: 0,
             listing_revision: 0,
-            opening: false,
+            opening: None,
             listing: None,
             listing_error: None,
             continuous,
@@ -946,7 +947,7 @@ impl ReaderView {
             && !self.closing
             && let Some(path) = self.reader.settings.startup_book()
         {
-            self.open_path(path.to_path_buf(), window, cx);
+            self.open_path_from(path.to_path_buf(), OpenSource::StartupResume, window, cx);
         }
         if self
             .filter_changed
@@ -1071,16 +1072,7 @@ impl ReaderView {
         let revision = self.open_revision;
         let started = Instant::now();
         let recursive = self.reader.settings.preferences.recursive_folder;
-        let explicit_image = path.is_file()
-            && book::IMAGE_EXTENSIONS.contains(
-                &path
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .as_str(),
-            );
-        self.opening = true;
+        self.opening = Some(source);
         self.reader.slideshow = false;
         self.set_localized_message(
             Text::BookOpening,
@@ -1089,6 +1081,14 @@ impl ReaderView {
             cx,
         );
         let task = cx.background_spawn(async move {
+            let explicit_image = book::IMAGE_EXTENSIONS.contains(
+                &path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .as_str(),
+            ) && path.is_file();
             let book = Book::open(&path, recursive)?;
             // Keep the entry's own name even when it is a symbolic link. Listing
             // canonicalizes its parent but retains this native child identity.
@@ -1106,7 +1106,7 @@ impl ReaderView {
                 let target = path.canonicalize().map_err(|error| error.to_string())?;
                 source_entry = crate::file_tree::normalize_entry_path(&path, &target)?;
             }
-            Ok::<_, String>((book, origin, folder_book, source_entry))
+            Ok::<_, String>((book, origin, folder_book, source_entry, explicit_image))
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
@@ -1114,7 +1114,7 @@ impl ReaderView {
                 if revision != view.open_revision || view.closing {
                     return;
                 }
-                view.opening = false;
+                view.opening = None;
                 view.developer_log_elapsed(
                     crate::developer::Target::Open,
                     if result.is_ok() {
@@ -1126,7 +1126,7 @@ impl ReaderView {
                     started,
                 );
                 match result {
-                    Ok((book, origin, folder_book, source_entry)) => {
+                    Ok((book, origin, folder_book, source_entry, explicit_image)) => {
                         view.content_mode = ContentMode::Reading;
                         view.paused_viewer_size = None;
                         view.listing_revision += 1;
@@ -1164,7 +1164,7 @@ impl ReaderView {
                         view.controls_pending = true;
                         view.files_after_open(
                             source_entry,
-                            source == OpenSource::External,
+                            matches!(source, OpenSource::External | OpenSource::StartupResume),
                             window,
                             cx,
                         );
@@ -1403,7 +1403,7 @@ impl ReaderView {
             self.paused_viewer_size = Some(self.viewer_size);
         }
         self.open_revision += 1;
-        self.opening = false;
+        self.opening = None;
         self.reader.slideshow = false;
         self.zoom_open = false;
         self.info_open = false;
@@ -1434,7 +1434,7 @@ impl ReaderView {
         self.remember_browser_location();
         self.open_revision += 1;
         self.listing_revision += 1;
-        self.opening = false;
+        self.opening = None;
         if self
             .paused_viewer_size
             .take()
@@ -1621,7 +1621,7 @@ impl ReaderView {
                 self.wanted.borrow_mut().clear();
                 self.continuous.reset(0);
                 self.thumbnails.reset(0);
-                self.opening = false;
+                self.opening = None;
                 self.sync_controls(window, cx);
                 window.set_window_title("MangaMeeya Rust");
                 self.set_localized_message(Text::BookClosed, vec![], false, cx);
@@ -1837,6 +1837,14 @@ impl ReaderView {
             ClearHistory => {
                 self.reader.settings.recent.clear();
                 self.dirty = true;
+                if self.opening == Some(OpenSource::StartupResume) {
+                    self.open_revision += 1;
+                    self.opening = None;
+                    if self.listing.is_none() {
+                        self.load_browser_listing(initial_directory(), cx);
+                    }
+                    self.set_localized_message(Text::Ready, vec![], false, cx);
+                }
                 cx.notify();
             }
             OpenListedFolder => {
