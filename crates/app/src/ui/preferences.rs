@@ -20,6 +20,7 @@ use gpui_kit::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Change {
     Remember(bool),
+    ResumeOnStartup(bool),
     Direction(bool),
     Background(Background),
     BrowserSortScroll(BrowserSortScroll),
@@ -738,6 +739,7 @@ impl PreferencesView {
     fn general(
         &self,
         language: Language,
+        resume_on_startup: bool,
         browser_sort_scroll: BrowserSortScroll,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -796,6 +798,35 @@ impl PreferencesView {
                     ))
                     .child(languages),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(Self::label(
+                        language,
+                        Text::ResumeOnStartup,
+                        Text::ResumeOnStartupDescription,
+                        cx,
+                    ))
+                    .child(
+                        Checkbox::new("resume-on-startup")
+                            .when(self.picker(cx).is_some(), |checkbox| {
+                                checkbox.relative().block_mouse_except_scroll()
+                            })
+                            .children(self.marker(
+                                "resume-on-startup",
+                                language.text(Text::ResumeOnStartup),
+                                cx,
+                            ))
+                            .accessibility_label(language.text(Text::ResumeOnStartup))
+                            .checked(resume_on_startup)
+                            .on_change(cx.listener(|this, value, _, cx| {
+                                this.change(Change::ResumeOnStartup(*value), cx);
+                            })),
+                    ),
+            )
             .child(self.file_browser(language, browser_sort_scroll, cx))
     }
 }
@@ -816,6 +847,7 @@ impl Render for PreferencesView {
         let prefs = &reader.reader.settings.preferences;
         let language = prefs.language;
         let remember = prefs.remember_position;
+        let resume_on_startup = prefs.resume_on_startup;
         let rtl = prefs.rtl;
         let background = prefs.background;
         let browser_sort_scroll = prefs.browser_sort_scroll;
@@ -843,7 +875,7 @@ impl Render for PreferencesView {
                     .px(px(28.))
                     .py(px(24.))
                     .child(self.reading(language, remember, rtl, background, cx))
-                    .child(self.general(language, browser_sort_scroll, cx))
+                    .child(self.general(language, resume_on_startup, browser_sort_scroll, cx))
                     .child(self.releases(language, &release_notifications, cx))
                     .child(self.developer(language, cx)),
             );

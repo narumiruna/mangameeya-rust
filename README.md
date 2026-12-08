@@ -146,13 +146,21 @@ The initial size is 560 × 520 logical px, with a 440 × 360 minimum and vertica
 Opening or closing it does not change reader panel visibility, widths, the selected tool tab, or the open book and reading state.
 
 - **Reading**: reading-position memory, reading direction, and Black, Dark gray, or Paper backgrounds. The background applies only to the reading area. Direction changes in either window update both controls; selecting the current direction does not change it.
-- **General settings**: language, file browser scroll behavior, and corrupt-settings backup/reset.
+- **General settings**: language, startup reading, file browser scroll behavior, and corrupt-settings backup/reset.
 - **New version notifications**: installed version, check status, **Check for updates on startup**, manual **Check for updates**, and **Open download page** when a newer stable version is available.
 
 Changes save automatically and apply immediately. The scroll policy applies on the next manual sort; choosing it does not move the current view. There are no Save or Apply buttons. Save errors appear in Preferences.
 While Preferences has focus, `Escape` or `Ctrl+W` closes only that window; macOS `Command+W` and Windows `Alt+F4` do the same. The book stays open, and the application keeps running.
 Reader navigation and zoom shortcuts do not act through Preferences. **File → Close comic** still closes the book, not Preferences.
 Closing the reader or choosing **Quit** closes both windows and exits the application. macOS `Command+Q` also quits.
+
+### Resume reading on startup
+
+When you start the app without specifying a file or folder, it opens the most recent comic at its saved page. This is on by default. To start in the browser instead, turn off **Preferences → General settings → Resume reading on startup**. **Remember reading position** must also be on for automatic resume.
+
+A file or folder you open to start the app takes priority. If no page is saved for the most recent comic, the app starts in the browser. If the comic is missing or cannot open, the app shows an error and does not try another comic. **Clear history** cancels a pending automatic resume and stops automatic resume until you open a comic again. It does not cancel an explicit open or delete saved page positions.
+
+Only the off setting is stored as `preferences.resume_on_startup: false`. Before using an older build that does not support this setting, close the app and back up `settings.json`. Remove only `resume_on_startup` from `preferences` in the working copy. Keep reading positions, bookmarks, and other settings.
 
 ### New version notifications
 

@@ -108,8 +108,14 @@ pub struct Preferences {
     pub browser_sort_scroll: BrowserSortScroll,
     pub recursive_folder: bool,
     pub remember_position: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub resume_on_startup: bool,
     /// Slideshow interval in seconds, limited to 1 through 120.
     pub interval: u64,
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 impl Default for Preferences {
@@ -126,6 +132,7 @@ impl Default for Preferences {
             browser_sort_scroll: BrowserSortScroll::Anchor,
             recursive_folder: true,
             remember_position: true,
+            resume_on_startup: true,
             interval: 5,
         }
     }
@@ -535,6 +542,14 @@ impl AppSettings {
             .retain(|path, bookmark| self.bookmarks.get(path) == Some(&bookmark.page));
     }
 
+    pub(crate) fn startup_book(&self) -> Option<&Path> {
+        let path = self.recent.first()?;
+        (self.preferences.resume_on_startup
+            && self.preferences.remember_position
+            && self.positions.contains_key(path))
+        .then_some(path.as_path())
+    }
+
     pub fn add_recent(&mut self, path: &Path) {
         if path.as_os_str().is_empty() {
             return;
@@ -586,7 +601,47 @@ mod tests {
         assert_eq!(preferences.browser_sort_scroll, BrowserSortScroll::Anchor);
         assert!(preferences.recursive_folder);
         assert!(preferences.remember_position);
+        assert!(preferences.resume_on_startup);
         assert_eq!(preferences.interval, 5);
+    }
+
+    #[test]
+    fn resume_on_startup_defaults_on_and_only_serializes_opt_out() {
+        let mut settings: AppSettings =
+            serde_json::from_str(r#"{"preferences":{"remember_position":true}}"#).unwrap();
+        assert!(settings.preferences.resume_on_startup);
+        let json = serde_json::to_value(&settings).unwrap();
+        assert!(json["preferences"].get("resume_on_startup").is_none());
+
+        settings.preferences.resume_on_startup = false;
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["preferences"]["resume_on_startup"], false);
+        assert_eq!(
+            serde_json::from_value::<AppSettings>(json).unwrap(),
+            settings
+        );
+    }
+
+    #[test]
+    fn startup_book_requires_a_saved_position_for_the_most_recent_book() {
+        let mut settings = AppSettings::default();
+        let older = PathBuf::from("older.cbz");
+        let newest = PathBuf::from("newest.cbz");
+        settings.positions.insert(older.clone(), 3);
+        assert!(settings.startup_book().is_none());
+        settings.add_recent(&older);
+        assert_eq!(settings.startup_book(), Some(older.as_path()));
+        settings.add_recent(&newest);
+        assert!(settings.startup_book().is_none());
+
+        settings.positions.insert(newest.clone(), 0);
+        assert_eq!(settings.startup_book(), Some(newest.as_path()));
+        settings.preferences.remember_position = false;
+        assert!(settings.startup_book().is_none());
+        settings.preferences.remember_position = true;
+        settings.preferences.resume_on_startup = false;
+        assert!(settings.startup_book().is_none());
+        assert_eq!(settings.positions.len(), 2);
     }
 
     #[test]
@@ -1380,6 +1435,7 @@ mod tests {
                 browser_sort_scroll: BrowserSortScroll::Offset,
                 recursive_folder: false,
                 remember_position: true,
+                resume_on_startup: false,
                 interval: 17,
             },
             ..AppSettings::default()
