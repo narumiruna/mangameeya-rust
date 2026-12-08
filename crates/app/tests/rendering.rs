@@ -178,6 +178,12 @@ fn assert_preferences_hierarchy(window: &mut Window, language: Language, error: 
     assert_eq!(reading.label(), Some(language.text(Text::ReadingTab)));
     assert_eq!(general.label(), Some(language.text(Text::GeneralSettings)));
     assert!(reading.bounds().bottom() < general.bounds().top());
+    let resume = window
+        .within("general-preferences")
+        .find("resume-on-startup");
+    assert!(contains_bounds(general.bounds(), resume.bounds()));
+    assert_eq!(resume.label(), Some(language.text(Text::ResumeOnStartup)));
+    assert_eq!(resume.checked(), Some(true));
     let browser = window
         .within("general-preferences")
         .find("file-browser-preferences");
@@ -267,6 +273,7 @@ fn capture_preferences_sizes(
         "language-en",
         "language-ja",
         "language-zh-Hant",
+        "resume-on-startup",
         "browser-sort-scroll-anchor",
         "browser-sort-scroll-top",
         "browser-sort-scroll-offset",
@@ -342,6 +349,8 @@ fn capture_preferences_states(
     for (id, selected) in [
         ("remember-position", false),
         ("remember-position", true),
+        ("resume-on-startup", false),
+        ("resume-on-startup", true),
         ("reading-direction-ltr", true),
         ("reading-direction-ltr", true),
         ("reading-direction-rtl", true),

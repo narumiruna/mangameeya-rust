@@ -405,6 +405,7 @@ pub struct ReaderView {
     save_error: Option<String>,
     filter_changed: Option<Instant>,
     next_slide: Instant,
+    startup_resume_revision: Option<u64>,
     instance: Option<PrimaryInstance>,
     launches: mpsc::Receiver<Vec<PathBuf>>,
     pending_drop: Option<PathBuf>,
@@ -621,6 +622,7 @@ impl ReaderView {
             save_error: warning,
             filter_changed: None,
             next_slide: Instant::now(),
+            startup_resume_revision: None,
             instance,
             launches,
             pending_drop: None,
@@ -630,6 +632,7 @@ impl ReaderView {
         let home = initial_directory();
         view.browse(home.clone(), window, cx);
         view.files_browse(home, false, window, cx);
+        view.startup_resume_revision = view.instance.as_ref().map(|_| view.open_revision);
         let reader_window = window.window_handle();
         cx.spawn_in(window, async move |view, cx| {
             loop {
@@ -728,6 +731,13 @@ impl ReaderView {
                 if self.reader.settings.preferences.remember_position != value =>
             {
                 self.reader.settings.preferences.remember_position = value;
+                self.dirty = true;
+                cx.notify();
+            }
+            Change::ResumeOnStartup(value)
+                if self.reader.settings.preferences.resume_on_startup != value =>
+            {
+                self.reader.settings.preferences.resume_on_startup = value;
                 self.dirty = true;
                 cx.notify();
             }
@@ -928,9 +938,15 @@ impl ReaderView {
                 requested_path = Some(path);
             }
         }
+        let startup_revision = self.startup_resume_revision.take();
         if let Some(path) = requested_path {
             window.activate_window();
             self.open_path(path, window, cx);
+        } else if startup_revision == Some(self.open_revision)
+            && !self.closing
+            && let Some(path) = self.reader.settings.startup_book()
+        {
+            self.open_path(path.to_path_buf(), window, cx);
         }
         if self
             .filter_changed

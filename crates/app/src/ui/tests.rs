@@ -14,6 +14,7 @@ mod files;
 mod i18n;
 mod preferences;
 mod release_notifications;
+mod startup;
 mod visual;
 mod zoom;
 
@@ -31,8 +32,16 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 }
 
 fn fixture_with_settings(cx: &mut TestAppContext, settings: AppSettings) -> Fixture {
+    open_fixture(cx, tempfile::tempdir().unwrap(), settings, None)
+}
+
+fn open_fixture(
+    cx: &mut TestAppContext,
+    directory: TempDir,
+    settings: AppSettings,
+    instance: Option<PrimaryInstance>,
+) -> Fixture {
     cx.update(init);
-    let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("settings.json");
     let (sender, launches) = mpsc::channel();
     let (window, view) = cx.update(|cx| {
@@ -46,7 +55,7 @@ fn fixture_with_settings(cx: &mut TestAppContext, settings: AppSettings) -> Fixt
             },
             cx,
             |window, cx| {
-                cx.new(|cx| ReaderView::new(settings, path, None, None, launches, window, cx))
+                cx.new(|cx| ReaderView::new(settings, path, None, instance, launches, window, cx))
             },
         )
         .unwrap()
