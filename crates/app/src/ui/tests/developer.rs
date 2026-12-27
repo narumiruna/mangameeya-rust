@@ -124,20 +124,53 @@ fn developer_icon_copies_connection_command_until_paired(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn developer_picker_is_icon_only_across_sizes_and_locales(cx: &mut TestAppContext) {
     let f = fixture(cx);
+    f.sender.send(vec![book(&f, "toolbar", 2)]).unwrap();
+    pump(&f, cx);
     enable(&f, cx);
     let _connection = pair(&f, cx);
     pump(&f, cx);
     for language in Language::ALL {
-        for (width, height) in [(1280., 800.), (960., 640.), (800., 540.)] {
+        for (width, height) in [
+            (1280., 800.),
+            (1240., 720.),
+            (1120., 640.),
+            (960., 640.),
+            (800., 540.),
+        ] {
             cx.update_window(f.window, |_, window, cx| {
                 f.view
                     .update(cx, |view, cx| view.set_language(language, window, cx));
+                // Exercise the longest zoom label in each language.
+                window.press(
+                    if language == Language::English {
+                        "1"
+                    } else {
+                        "f"
+                    },
+                    cx,
+                );
                 window.resize(size(px(width), px(height)));
                 window.bounds_changed(cx);
             })
             .unwrap();
             pump(&f, cx);
             cx.update_window(f.window, |_, window, _| {
+                let toolbar = window.find("reader-toolbar").bounds();
+                let mut left = toolbar.left();
+                for id in [
+                    "main-menu", "open", "sidebar-toggle", "browser-toggle", "mode-single",
+                    "mode-spread", "mode-continuous", "zoom-trigger", "direction", "bookmark",
+                    "inspector-toggle", "fullscreen", "preferences", "developer-picker",
+                ] {
+                    let bounds = window.find(id).bounds();
+                    assert_eq!(bounds.size.height, px(CONTROL_HEIGHT), "{id}");
+                    assert!(
+                        bounds.left() >= left && bounds.right() <= toolbar.right(),
+                        "{language:?} {width}: {id} at {bounds:?} must fit between {left:?} and {:?}",
+                        toolbar.right()
+                    );
+                    left = bounds.right();
+                }
                 let picker = window.find("developer-picker");
                 assert_eq!(picker.label(), Some(language.text(Text::DeveloperSelect)));
                 assert_eq!(
@@ -162,20 +195,29 @@ fn developer_picker_is_icon_only_across_sizes_and_locales(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn developer_mode_keeps_every_menu_bar_dropdown_interactive(cx: &mut TestAppContext) {
+fn developer_mode_keeps_every_main_menu_section_interactive(cx: &mut TestAppContext) {
     let f = fixture(cx);
+    let language = Language::TraditionalChinese;
     for enabled in [false, true, false] {
         f.view
             .update(cx, |v, cx| v.apply_developer_enabled(enabled, cx));
         pump(&f, cx);
-        for group in 0..7usize {
+        for (section, action) in [
+            (Text::File, Text::OpenComic),
+            (Text::View, Text::BrowseFiles),
+            (Text::Zoom, Text::FitWindow),
+            (Text::Navigate, Text::FirstPage),
+            (Text::Bookmarks, Text::SetBookmark),
+            (Text::Tools, Text::RotateLeft),
+            (Text::Help, Text::AboutMenu),
+        ] {
             cx.update_window(f.window, |_, window, cx| {
-                window.click(("menu", group), cx);
+                reader_menu::open_menu_section(window, language.text(section), cx);
                 assert!(
                     window
-                        .try_find("popup-menu")
-                        .is_some_and(|menu| menu.visible()),
-                    "menu {group} must open with developer mode {enabled}"
+                        .within("submenu")
+                        .find_by_label(language.text(action))
+                        .visible()
                 );
                 window.press("escape", cx);
             })
@@ -187,6 +229,45 @@ fn developer_mode_keeps_every_menu_bar_dropdown_interactive(cx: &mut TestAppCont
             .unwrap();
         }
     }
+}
+
+#[gpui_kit::test]
+fn developer_mode_keeps_main_menu_keyboard_accessible(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    f.sender.send(vec![book(&f, "keyboard-menu", 2)]).unwrap();
+    pump(&f, cx);
+    enable(&f, cx);
+    cx.update_window(f.window, |_, window, cx| {
+        // Tab toggles the sidebar while reading. Reverse traversal stays available.
+        for _ in 0..64 {
+            window.press("shift-tab", cx);
+            if window.find("main-menu").focused() == Some(true) {
+                break;
+            }
+        }
+        assert_eq!(window.find("main-menu").focused(), Some(true));
+        window.press("enter", cx);
+        assert!(window.find("popup-menu").visible());
+        // Bookmarks is the fifth section; Set Bookmark is its first command.
+        for _ in 0..5 {
+            window.press("down", cx);
+        }
+        window.press("right", cx);
+        assert!(
+            window
+                .within("submenu")
+                .find_by_label(Language::TraditionalChinese.text(Text::SetBookmark))
+                .visible()
+        );
+        window.press("enter", cx);
+    })
+    .unwrap();
+    pump(&f, cx);
+    cx.update_window(f.window, |_, window, _| {
+        assert!(window.try_find("popup-menu").is_none());
+        assert_eq!(window.find("bookmark").checked(), Some(true));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -215,12 +296,9 @@ fn developer_mode_keeps_reader_popovers_interactive(cx: &mut TestAppContext) {
         .unwrap();
     }
     cx.update_window(f.window, |_, window, cx| {
-        window.click(("menu", 5usize), cx);
-        let item = window
-            .within("popup-menu")
-            .find_by_label(Language::TraditionalChinese.text(Text::RotateRight));
-        let menu = window.find("popup-menu").bounds();
-        window.click_at("popup-menu", item.bounds().center() - menu.origin, cx);
+        let language = f.view.read(cx).language();
+        reader_menu::open_menu_section(window, language.text(Text::Tools), cx);
+        reader_menu::click_submenu_item(window, language.text(Text::RotateRight), cx);
     })
     .unwrap();
     pump(&f, cx);
@@ -236,14 +314,9 @@ fn developer_picker_selects_popup_triggers_without_opening_them(cx: &mut TestApp
     enable(&f, cx);
     let _connection = pair(&f, cx);
     pump(&f, cx);
-    let mut targets: Vec<(gpui_kit::ElementId, String)> = (0..7usize)
-        .map(|group| (("menu", group).into(), format!("menu-{group}")))
-        .collect();
-    targets.extend([
-        ("zoom-trigger".into(), "zoom-trigger".into()),
-        ("info-trigger".into(), "info-trigger".into()),
-    ]);
-    for (trigger, target) in targets {
+    cx.update_window(f.window, |_, window, cx| window.press("b", cx))
+        .unwrap();
+    for trigger in ["main-menu", "bookmark", "zoom-trigger", "info-trigger"] {
         cx.update_window(f.window, |_, window, cx| {
             window.click("developer-picker", cx);
             window.click(trigger, cx);
@@ -256,7 +329,7 @@ fn developer_picker_selects_popup_triggers_without_opening_them(cx: &mut TestApp
                     .selected_target()
                     .expect("popup trigger selection")
                     .id,
-                target
+                trigger
             );
             assert!(!view.zoom_open);
             assert!(!view.info_open);

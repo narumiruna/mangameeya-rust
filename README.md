@@ -75,11 +75,15 @@ cargo run --locked -- /path/to/book.cbz
 | Fullscreen / exit fullscreen | `F11` / `Escape` |
 
 macOS also supports `Command+O`, `Command+Shift+O`, `Command+S`, `Command+W`, `Command+Q`, `Command+,`, and `Control+Command+F`.
-The mouse wheel scrolls without directly turning pages. Hold `Ctrl` while using the wheel to zoom. In single-page and two-page layouts, click the left or right edge of the reading area to turn pages.
+The mouse wheel scrolls without directly turning pages. Hold `Ctrl` while using the wheel to zoom.
+
+In single-page and two-page layouts, hover over the leftmost or rightmost 12% of the reading area. An arrow appears only if you can turn a page in that direction. Click anywhere in that edge area to turn the page.
 
 ### Bookmarks
 
-Each book has one bookmark. `B` or the toolbar button sets or updates it. `Shift+B` or **Bookmarks → Go to bookmark** returns to it. **Bookmarks → Delete bookmark** removes it.
+Each book has one bookmark. Click the bookmark button in the toolbar to set it. If a bookmark exists, the button opens a menu. You can jump to the saved page, move the bookmark to the current page, or delete it. Opening the menu does not change the bookmark. The slideshow waits until you close the menu so the update target stays on the displayed page.
+
+Press `B` to set or update the bookmark directly. Press `Shift+B` or select **Bookmarks → Go to bookmark** to return to it. **Bookmarks → Delete bookmark** removes it.
 
 New folder bookmarks track the source image, not only its page number. They keep the same image after **Include subfolders** or natural page order changes. If the image is missing or excluded when you reopen the folder, the reader shows an error and keeps the bookmark. It does not select another image. Restore the image or subfolder setting and reopen the folder to use it again. Renamed or moved images need a new bookmark. Archive bookmarks keep their existing page-number behavior.
 
@@ -119,16 +123,19 @@ Covers distinguish queued, loading, unsupported, and failed sources. Full names,
 
 ### Toolbar and panels
 
-The toolbar groups file commands, panels, reading modes, zoom, reading direction, bookmarks, reading tools, and fullscreen.
+The reader has one always-visible toolbar. Open **Main menu** at the top left for the **File**, **View**, **Zoom**, **Navigate**, **Bookmarks**, **Tools**, and **Help** submenus. The native macOS menu bar remains available.
+
 The **Single page / Two pages / Continuous** buttons select a mode directly. Selecting the current mode again does not change it.
 Mode changes keep the current fit mode or custom zoom. `S` and `C` keep their existing toggle behavior.
 Fullscreen uses the existing commands and shortcuts. It does not add a focus mode or theme switch.
-The interface continues to use GPUI Kit, ActiveTheme, and Lucide icons.
+The GPUI Kit interface follows the system’s light or dark appearance. It uses ActiveTheme, neutral accents, and Lucide icons.
 
-You can hide each side panel independently and drag its edge to change its width. Panel visibility and preferred widths are saved and restored.
+You can hide each panel independently. Drag the edge of the full sidebar or right panel to resize it. The reader restores both panels’ visibility and preferred widths at startup.
 
-- The left panel keeps the **File / Thumbnails / Recent** tabs. Thumbnails keep their aspect ratio. Page numbers and file names are separate; tooltips show full file names.
-- The right **Reading tools** panel has three tabs:
+- With a book open, **Thumbnails** defaults to a fixed 80 logical px rail. Hover over a thumbnail for the full file name. A bookmark icon appears next to the page number only on the bookmarked page. A vertical line and a shaded background mark the current thumbnail. In two-page mode, the line connects the two thumbnails.
+- Use the expand button at the top of the rail to open the full sidebar (216–320 logical px) with **File**, **Thumbnails** (page number and file name), and **Recent**. Without an open book, the sidebar stays full size.
+- Use the collapse button or press `T` to return to the thumbnail rail. `Tab` hides or shows the sidebar. After a restart, **Thumbnails** opens as a rail again when a book is open.
+- The right **Reading tools** panel is hidden by default unless saved as visible. It has three tabs:
   - **Browser**: cover size, file-name display and line count, and metadata display.
   - **Image**: brightness, contrast, grayscale, rotation, and **Reset filters**. Reset filters changes only brightness, contrast, and grayscale, not rotation or reading preferences.
   - **Playback**: slideshow playback and a 1–120 second interval.
@@ -234,23 +241,32 @@ are in [the production probe](crates/app/examples/support/developer_probe-produc
 
 ### Zoom and page navigation
 
-The toolbar keeps one **Zoom** control for the current mode and actual percentage. Click it to open a popover.
+The **Zoom** button shows the current mode first, followed by the actual percentage in a muted color. Click it to open a popover.
 Select fit to window, width, height, or original size; enter a percentage; or adjust with `−` / `+`.
 
 - The percentage refers to the current page. Pages of different sizes in a spread can have different percentages. The control shows `—` until image dimensions are available.
 - Manual input, zoom in/out, and `Ctrl`+wheel switch to **Custom zoom**. Zoom in/out and the wheel use the current actual percentage; manual input applies the specified percentage. Manual zoom is limited to 10%–800%; automatic fit modes are not limited to this range.
 - After you enter a percentage, press `Enter` to apply it and close the popover. Selecting a fit mode also closes it; `−` / `+` allow repeated adjustments. Press `Escape` or click outside to close it without applying unsubmitted input.
 
-Page navigation appears only at the bottom: previous page, page number, total pages, and next page.
-The toolbar does not repeat these controls. The bottom bar also shows reading progress, page information, necessary status, and visible errors.
-Zoom and panel switches remain in the toolbar.
+The bottom bar shows the book title on the left. A confirmation replaces the title until you change pages. Previewing a page or canceling a drag keeps the confirmation visible. Page changes do not dismiss errors.
+The current page number and total page count appear between the page buttons. When two pages are visible, the reader shows a range, such as `12–13 / 24`. You can edit only the starting page. If only the last page is visible, the reader shows `24 / 24`.
+When you read right to left, **Next page** is on the left and **Previous page** is on the right. Drag the progress slider to the left to move forward.
+When you read left to right, the buttons switch sides and you drag to the right to move forward.
+Changing direction keeps you on the same page.
 
-The page-information popover shows the current page's full file name, dimensions, and available source size.
+Hover over the progress slider to preview a page. While you drag, the thumbnail and page number in the preview change, but the comic and your saved position stay on the original page.
+Release to jump, or press `Esc` before you release to cancel. When the slider has keyboard focus, use the arrow keys to preview pages and press `Enter` to jump or `Esc` to cancel.
+
+The bottom bar also shows reading progress and page information. Zoom and panel controls are in the toolbar.
+
+Click **Page information** to see the page number, file name, image dimensions, and source file size. A spread lists both pages in reading order, starting with the lower page number. Single-page and continuous modes show only the current page. Hover over a long file name to see it in full.
 Missing information shows **Not available**. Page changes update the information; closing or replacing the book closes the popover and clears old data.
-Reading progress is the current page number divided by the total, rounded to a percentage.
+Only the percentage appears next to the slider. It uses the starting page number divided by the total, rounded to the nearest percent. For example, `12–13 / 24` shows `50%` with the accessible label “Read 50%”.
 Without an open comic, progress shows an empty state and page navigation is disabled.
 
-Page numbers apply only when you press `Enter`. The slideshow interval applies when you press `Enter` or leave the field.
+The first click selects the page number. Click again to place the cursor. If you change the number in a spread, the second page number stays hidden until you confirm or cancel the edit. Press `Enter` to jump. Press `Esc` or leave the field to restore the current page number without jumping.
+
+The slideshow interval applies when you press `Enter` or leave the field.
 
 ## Language
 
@@ -290,11 +306,11 @@ Panel preferences are stored in `preferences.panel_layout`. Widths use integer l
 
 | Field | Default | Rule |
 | --- | --- | --- |
-| `sidebar_width` | `224` | Limited to 216–320 logical px |
+| `sidebar_width` | `224` | Full sidebar only, limited to 216–320 logical px |
 | `inspector_width` | `256` | Limited to 240–360 logical px |
-| `inspector_visible` | `true` | Right reading-tools panel visibility |
+| `inspector_visible` | `false` | Right reading-tools panel visibility |
 
-Left-panel visibility still uses `preferences.sidebar`; there is no duplicate field.
+Left-panel visibility still uses `preferences.sidebar`. No new settings keys are required.
 Missing `panel_layout` or child fields in older settings use defaults.
 A completed drag saves a width only if the visible width changes.
 Narrow windows limit the right panel first, then the left panel, and keep at least 280 logical px for reading.

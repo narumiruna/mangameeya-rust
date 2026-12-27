@@ -98,8 +98,10 @@ fn assert_layout(window: &Window) {
     distinct_controls(
         window,
         &[
+            "main-menu",
             "open",
             "sidebar-toggle",
+            "browser-toggle",
             "mode-single",
             "mode-spread",
             "mode-continuous",
@@ -133,7 +135,12 @@ fn assert_layout(window: &Window) {
     if let Some(sidebar) = window.try_find("sidebar") {
         inside(sidebar.bounds(), viewport);
         disjoint(sidebar.bounds(), viewer);
-        distinct_controls(window, &["檔案", "縮圖", "最近開啟"], sidebar.bounds());
+        if let Some(expand) = window.try_find("expand-sidebar") {
+            inside(expand.bounds(), sidebar.bounds());
+            assert_eq!(sidebar.bounds().size.width, px(RAIL_WIDTH));
+        } else {
+            distinct_controls(window, &["檔案", "縮圖", "最近開啟"], sidebar.bounds());
+        }
     }
     if let Some(inspector) = window.try_find("inspector") {
         inside(inspector.bounds(), viewport);
@@ -161,12 +168,8 @@ fn drag_panel(window: &mut Window, left: bool, delta: f32, cx: &mut App) {
 }
 
 fn click_recursive(window: &mut Window, language: Language, cx: &mut App) {
-    window.click(("menu", 0usize), cx);
-    let item = window
-        .within("popup-menu")
-        .find_by_label(language.text(Text::IncludeSubfolders));
-    let menu = window.find("popup-menu").bounds();
-    window.click_at("popup-menu", item.bounds().center() - menu.origin, cx);
+    reader_menu::open_menu_section(window, language.text(Text::File), cx);
+    reader_menu::click_submenu_item(window, language.text(Text::IncludeSubfolders), cx);
 }
 
 fn ctrl_wheel(window: &mut Window, position: gpui_kit::Point<Pixels>, cx: &mut App) {
@@ -191,7 +194,9 @@ fn ctrl_wheel(window: &mut Window, position: gpui_kit::Point<Pixels>, cx: &mut A
 
 #[gpui_kit::test]
 fn desktop_all_locales_sizes_and_tabs_keep_controls_and_reader_separate(cx: &mut TestAppContext) {
-    let fixture = fixture_with_settings(cx, AppSettings::default());
+    let mut settings = AppSettings::default();
+    settings.preferences.panel_layout.inspector_visible = true;
+    let fixture = fixture_with_settings(cx, settings);
     let path = book(&fixture, "desktop-layout", 6);
     fixture.sender.send(vec![path]).unwrap();
     pump(&fixture, cx);
@@ -230,16 +235,10 @@ fn desktop_all_locales_sizes_and_tabs_keep_controls_and_reader_separate(cx: &mut
                             Some(mode == ReadingMode::Single)
                         );
                     }
-                    for index in 0..7usize {
-                        let bounds = window.find(("menu", index)).bounds();
-                        inside(
-                            bounds,
-                            Bounds::new(Default::default(), window.viewport_size()),
-                        );
-                        for other in index + 1..7 {
-                            disjoint(bounds, window.find(("menu", other)).bounds());
-                        }
-                    }
+                    assert_eq!(
+                        window.find("main-menu").label(),
+                        Some(language.text(Text::MainMenu))
+                    );
                 })
                 .unwrap();
             }
@@ -454,6 +453,7 @@ fn desktop_window_limits_restore_preferences_and_drag_limits_keep_reader_minimum
     cx: &mut TestAppContext,
 ) {
     let mut settings = AppSettings::default();
+    settings.preferences.panel_layout.inspector_visible = true;
     settings.preferences.panel_layout.sidebar_width = 320;
     settings.preferences.panel_layout.inspector_width = 360;
     let fixture = fixture_with_settings(cx, settings);
@@ -732,12 +732,9 @@ fn desktop_preferences_is_idempotent_and_hiding_focused_tools_returns_focus(
         .unwrap();
     }
     cx.update_window(fixture.window, |_, window, cx| {
-        window.click(("menu", 5usize), cx);
-        let item = window
-            .within("popup-menu")
-            .find_by_label(Language::TraditionalChinese.text(Text::Preferences));
-        let bounds = window.find("popup-menu").bounds();
-        window.click_at("popup-menu", item.bounds().center() - bounds.origin, cx);
+        let language = Language::TraditionalChinese;
+        reader_menu::open_menu_section(window, language.text(Text::Tools), cx);
+        reader_menu::click_submenu_item(window, language.text(Text::Preferences), cx);
         assert_eq!(
             fixture.view.read(cx).preferences_window(),
             Some(preferences)
@@ -818,6 +815,7 @@ fn desktop_native_preferences_commits_focused_playback_input_without_hiding_tool
 #[gpui_kit::test]
 fn desktop_recursive_option_is_in_file_menu_only_and_applies_on_next_open(cx: &mut TestAppContext) {
     let mut settings = AppSettings::default();
+    settings.preferences.panel_layout.inspector_visible = true;
     settings.preferences.language = Language::TraditionalChinese;
     settings.preferences.recursive_folder = false;
     let fixture = fixture_with_settings(cx, settings);
@@ -868,6 +866,211 @@ fn desktop_recursive_option_is_in_file_menu_only_and_applies_on_next_open(cx: &m
 }
 
 #[gpui_kit::test]
+fn edge_hints_follow_the_click_zones_and_the_reading_direction(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    fixture
+        .sender
+        .send(vec![book(&fixture, "turn-edges", 9)])
+        .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click("mode-spread", cx);
+        let viewer = window.find("viewer").bounds();
+        let hover = |window: &mut Window, fraction: f32, expected: Option<&str>, cx: &mut App| {
+            let position = point(
+                viewer.left() + viewer.size.width * fraction,
+                viewer.center().y,
+            );
+            window.pointer_move(position, None, cx);
+            for id in ["page-edge-left", "page-edge-right"] {
+                let hint = window.try_find(id).filter(|node| node.visible());
+                assert_eq!(hint.is_some(), expected == Some(id), "{id} at {fraction}");
+                if let Some(hint) = hint {
+                    let bounds = hint.bounds();
+                    assert_eq!(bounds.size, size(px(32.), px(32.)));
+                    assert_eq!(bounds.center().y, viewer.center().y);
+                    let inset = if id == "page-edge-left" {
+                        bounds.left() - viewer.left()
+                    } else {
+                        viewer.right() - bounds.right()
+                    };
+                    assert_eq!(inset, px(12.));
+                }
+            }
+        };
+        let left = Some("page-edge-left");
+        let right = Some("page-edge-right");
+        hover(window, 0.94, None, cx);
+        hover(window, 0.115, left, cx);
+        hover(window, 0.125, None, cx);
+        hover(window, 0.06, left, cx);
+        assert_eq!(fixture.view.read(cx).reader.current, 0);
+        window.click("page-edge-left", cx);
+        assert_eq!(fixture.view.read(cx).reader.current, 2);
+        hover(window, 0.875, None, cx);
+        hover(window, 0.885, right, cx);
+        window.click("page-edge-right", cx);
+        assert_eq!(fixture.view.read(cx).reader.current, 0);
+        window.press("d", cx);
+        hover(window, 0.07, None, cx);
+        hover(window, 0.93, right, cx);
+        window.press("end", cx);
+        hover(window, 0.96, None, cx);
+        hover(window, 0.04, left, cx);
+        let outside = window.find("page-input").bounds().center();
+        window.pointer_move(outside, None, cx);
+        assert!(
+            !window
+                .try_find("page-edge-left")
+                .is_some_and(|node| node.visible())
+        );
+        window.click("mode-continuous", cx);
+        hover(window, 0.04, None, cx);
+        hover(window, 0.96, None, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn edge_hints_stay_inside_a_narrow_canvas_and_out_of_popovers(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    fixture
+        .sender
+        .send(vec![book(&fixture, "turn-overlays", 6)])
+        .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click("expand-sidebar", cx)
+    })
+    .unwrap();
+    resize(&fixture, 800., 540., cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        let viewer = window.find("viewer").bounds();
+        let position = point(viewer.left() + px(20.), viewer.center().y);
+        window.pointer_move(position, None, cx);
+        let left = window.find("page-edge-left");
+        assert!(left.visible());
+        inside(left.bounds(), viewer);
+        assert!(left.bounds().right() <= viewer.left() + viewer.size.width * 0.12 + px(0.5));
+        window.click("page-edge-left", cx);
+        assert_eq!(fixture.view.read(cx).reader.current, 1);
+    })
+    .unwrap();
+    for trigger in ["zoom-trigger", "info-trigger", "main-menu"] {
+        cx.update_window(fixture.window, |_, window, cx| {
+            let viewer = window.find("viewer").bounds();
+            let position = point(viewer.left() + px(20.), viewer.center().y);
+            window.click(trigger, cx);
+            window.pointer_move(position, None, cx);
+            assert!(
+                !window
+                    .try_find("page-edge-left")
+                    .is_some_and(|node| node.visible()),
+                "{trigger}"
+            );
+            window.press("escape", cx);
+        })
+        .unwrap();
+        pump(&fixture, cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            let viewer = window.find("viewer").bounds();
+            window.pointer_move(point(viewer.left() + px(20.), viewer.center().y), None, cx);
+            assert!(
+                window.find("page-edge-left").visible(),
+                "{trigger} dismissed"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn desktop_direction_mirrors_buttons_and_slider_without_moving_the_page(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    fixture
+        .sender
+        .send(vec![book(&fixture, "page-direction", 9)])
+        .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click("mode-spread", cx);
+        window.click("next", cx);
+    })
+    .unwrap();
+    let position = |cx: &App| fixture.view.read(cx).page_slider.read(cx).value().start();
+    for (left, right, start, end) in [
+        ("next", "previous", 75., 25.),
+        ("previous", "next", 25., 75.),
+    ] {
+        let release = cx
+            .update_window(fixture.window, |_, window, cx| {
+                let input = window.find("page-input").bounds();
+                assert!(window.find(left).bounds().right() <= input.left());
+                assert!(window.find(right).bounds().left() >= input.right());
+                assert_eq!(window.find("page-input").value(), Some("3"));
+                assert_eq!(
+                    window.find("reading-progress").label(),
+                    Some(progress_label(33).as_str())
+                );
+                assert_eq!(position(cx), start);
+
+                window.click_at("viewer", point(px(12.), px(100.)), cx);
+                let expected = if left == "next" { 4 } else { 0 };
+                assert_eq!(fixture.view.read(cx).reader.current, expected);
+                window.press("right", cx);
+                window.click(left, cx);
+                assert_eq!(fixture.view.read(cx).reader.current, expected);
+                window.click(right, cx);
+                assert_eq!(fixture.view.read(cx).reader.current, 2);
+
+                let track = window
+                    .within("status-navigation")
+                    .find_by_label(Language::TraditionalChinese.text(Text::PagePosition))
+                    .bounds();
+                let at = |percent: f32| {
+                    point(
+                        track.left() + track.size.width * (percent / 100.),
+                        track.center().y,
+                    )
+                };
+                window.pointer_move(at(start), None, cx);
+                window.pointer_down(at(start), MouseButton::Left, cx);
+                for percent in [(start + 50.) / 2., 50., end] {
+                    window.pointer_move(at(percent), Some(MouseButton::Left), cx);
+                }
+                at(end)
+            })
+            .unwrap();
+        cx.update_window(fixture.window, |_, window, cx| {
+            assert_eq!(fixture.view.read(cx).reader.current, 2);
+            assert_eq!(fixture.view.read(cx).page_seek, PageSeek::Drag(6));
+            window.pointer_up(release, MouseButton::Left, cx);
+        })
+        .unwrap();
+        cx.update_window(fixture.window, |_, window, cx| {
+            assert_eq!(fixture.view.read(cx).reader.current, 6);
+            assert_eq!(position(cx), end);
+            window.click("previous", cx);
+            window.click("previous", cx);
+            window.press("d", cx);
+        })
+        .unwrap();
+    }
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(position(cx), 75.);
+        window.click("direction", cx);
+        assert_eq!(position(cx), 25.);
+    })
+    .unwrap();
+    open_preferences(&fixture, cx);
+    click_preference(&fixture, "reading-direction-rtl", cx);
+    fixture.view.read_with(cx, |view, cx| {
+        assert_eq!(view.reader.current, 2);
+        assert_eq!(view.page_slider.read(cx).value().start(), 75.);
+    });
+}
+
+#[gpui_kit::test]
 fn desktop_page_entry_applies_on_enter_progress_rounds_and_boundaries_are_safe(
     cx: &mut TestAppContext,
 ) {
@@ -913,7 +1116,17 @@ fn desktop_page_entry_applies_on_enter_progress_rounds_and_boundaries_are_safe(
             0,
             "Blur must not apply page entry"
         );
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(window.find("page-input").value(), Some("1"));
         window.click("page-input", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.input("4", cx);
         window.press("enter", cx);
     })
     .unwrap();
@@ -1035,6 +1248,85 @@ fn desktop_information_updates_real_data_and_closes_on_replacement_and_close(
 }
 
 #[gpui_kit::test]
+fn desktop_information_lists_both_pages_in_reading_order_and_tracks_the_last_page(
+    cx: &mut TestAppContext,
+) {
+    let fixture = fixture(cx);
+    let folder = book(&fixture, "spread-info", 3);
+    let long_name = "2-a-very-long-日本語-正體中文-filename-for-the-second-page.png";
+    std::fs::remove_file(folder.join("2.png")).unwrap();
+    image::RgbaImage::new(333, 172)
+        .save(folder.join(long_name))
+        .unwrap();
+    let expected = |name: &str| {
+        let bytes = std::fs::metadata(folder.join(name)).unwrap().len();
+        format!("{:.1} KiB", bytes as f64 / 1024.)
+    };
+    fixture.sender.send(vec![folder.clone()]).unwrap();
+    pump(&fixture, cx);
+    resize(&fixture, 800., 540., cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click("mode-spread", cx);
+        window.click("info-trigger", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    for language in Language::ALL {
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture
+                .view
+                .update(cx, |view, cx| view.set_language(language, window, cx));
+            for _ in 0..2 {
+                window.render_frame(cx);
+                let panel = window.find("info-panel").bounds();
+                assert!(panel.bottom() <= window.find("reader-status").bounds().top());
+                let mut last = panel.top();
+                for (i, name, dimensions) in
+                    [(0usize, "1.png", "120×200"), (1, long_name, "333×172")]
+                {
+                    let row = window.find(("info-page", i));
+                    let label = language.format(Text::PageLabel, &[("page", (i + 1).to_string())]);
+                    assert_eq!(row.label(), Some(label.as_str()));
+                    inside(row.bounds(), panel);
+                    assert!(row.bounds().top() >= last);
+                    last = row.bounds().bottom();
+                    let row = window.within(("info-page", i));
+                    let file = row.find("info-name");
+                    let dims = row.find("info-dimensions");
+                    let bytes = row.find("info-size");
+                    assert_eq!(file.label(), Some(name));
+                    assert_eq!(dims.label(), Some(dimensions));
+                    assert_eq!(bytes.label(), Some(expected(name).as_str()));
+                    disjoint(file.bounds(), dims.bounds());
+                    disjoint(dims.bounds(), bytes.bounds());
+                    inside(bytes.bounds(), panel);
+                }
+                fixture
+                    .view
+                    .update(cx, |view, cx| view.perform(Command::Direction, window, cx));
+            }
+        })
+        .unwrap();
+    }
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.navigate(2, window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find(("info-page", 1usize)).is_none());
+        assert_eq!(window.find("info-name").label(), Some("3.png"));
+        fixture.view.update(cx, |view, cx| {
+            view.navigate(0, window, cx);
+            view.set_reading_mode(ReadingMode::Continuous, window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("info-name").label(), Some("1.png"));
+        assert!(window.try_find(("info-page", 1usize)).is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn desktop_unknown_information_does_not_fabricate_dimensions_or_decode_more_pages(
     cx: &mut TestAppContext,
 ) {
@@ -1062,6 +1354,19 @@ fn desktop_unknown_information_does_not_fabricate_dimensions_or_decode_more_page
             bytes.label(),
             Some(Language::TraditionalChinese.text(Text::NotAvailable))
         );
+        fixture.view.update(cx, |view, cx| {
+            view.reader.set_mode(ReadingMode::Spread);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let row = window.within(("info-page", 1usize));
+        assert_eq!(row.find("info-name").label(), Some("2.png"));
+        for id in ["info-dimensions", "info-size"] {
+            assert_eq!(
+                row.find(id).label(),
+                Some(Language::TraditionalChinese.text(Text::NotAvailable))
+            );
+        }
         assert_eq!(fixture.view.read(cx).inflight, inflight);
         assert!(fixture.view.read(cx).pages.is_empty());
         assert!(fixture.view.read(cx).geometry.is_empty());
@@ -1114,6 +1419,84 @@ fn verbatim_paths_are_display_only_in_recent_and_opening_status(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn desktop_thumbnail_rail_preserves_the_spread_and_expanded_width(cx: &mut TestAppContext) {
+    let mut settings = AppSettings::default();
+    settings.preferences.panel_layout.sidebar_width = 272;
+    settings.preferences.mode = ReadingMode::Spread;
+    let fixture = fixture_with_settings(cx, settings);
+    let folder = book(&fixture, "rail", 24);
+    fixture.sender.send(vec![folder]).unwrap();
+    pump(&fixture, cx);
+    resize(&fixture, 960., 640., cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_layout(window);
+        assert!(window.try_find("inspector").is_none());
+        assert_eq!(
+            window.find("viewer").bounds().size,
+            size(px(880.), px(524.))
+        );
+        assert!(window.try_find("sidebar-tabs").is_none());
+        let book = fixture.view.read(cx).reader.book.clone().unwrap();
+        let id = |i: usize| {
+            SharedString::from(format!(
+                "thumb:{}:{}",
+                book.path.display(),
+                book.pages[i].name
+            ))
+        };
+        for i in 0..3 {
+            let button = window.find(id(i));
+            assert_eq!(button.checked(), Some(i < 2));
+            let thumb = window.within(id(i));
+            assert!(thumb.try_find(("thumbnail-name", i)).is_none());
+            let preview = thumb.find("thumbnail-container").bounds();
+            let number = thumb.find(("thumbnail-page", i)).bounds();
+            assert_eq!(preview.size, size(px(52.), px(78.)));
+            inside(preview, button.bounds());
+            inside(number, button.bounds());
+            disjoint(preview, number);
+        }
+        window.click(id(2), cx);
+        assert_eq!(window.find("page-input").value(), Some("3"));
+        assert_eq!(window.find(id(2)).checked(), Some(true));
+        assert_eq!(window.find(id(3)).checked(), Some(true));
+        window.click("expand-sidebar", cx);
+        assert_layout(window);
+        assert_eq!(window.find("sidebar").bounds().size.width, px(272.));
+        assert!(window.find(("thumbnail-name", 2usize)).visible());
+        assert_eq!(window.find(id(2)).checked(), Some(true));
+        assert_eq!(window.find(id(3)).checked(), Some(false));
+        window.click("最近開啟", cx);
+        window.click("collapse-sidebar", cx);
+        assert_eq!(window.find("sidebar").bounds().size.width, px(80.));
+        window.press("tab", cx);
+        assert!(window.try_find("sidebar").is_none());
+        window.press("t", cx);
+        assert!(window.find("expand-sidebar").visible());
+        assert_eq!(window.find("page-input").value(), Some("3"));
+        assert_eq!(
+            fixture
+                .view
+                .read(cx)
+                .reader
+                .settings
+                .preferences
+                .panel_layout
+                .sidebar_width,
+            272
+        );
+        window.press("end", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        let last = window.find(("thumbnail-page", 23usize));
+        inside(last.bounds(), window.find("sidebar").bounds());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn desktop_thumbnail_frames_names_selection_and_virtualization_survive_navigation(
     cx: &mut TestAppContext,
 ) {
@@ -1129,6 +1512,7 @@ fn desktop_thumbnail_frames_names_selection_and_virtualization_survive_navigatio
     fixture.sender.send(vec![folder]).unwrap();
     pump(&fixture, cx);
     cx.update_window(fixture.window, |_, window, cx| {
+        window.click("expand-sidebar", cx);
         let view = fixture.view.read(cx);
         let book = view.reader.book.as_ref().unwrap();
         for index in 0..2 {
@@ -1207,6 +1591,7 @@ fn desktop_panel_drags_and_visibility_preserve_continuous_page_and_scroll_anchor
     fixture.sender.send(vec![folder]).unwrap();
     pump(&fixture, cx);
     cx.update_window(fixture.window, |_, window, cx| {
+        window.click("expand-sidebar", cx);
         window.click("mode-continuous", cx);
         window.click("zoom-trigger", cx);
         window.click("zoom-original", cx);
@@ -1258,6 +1643,7 @@ fn desktop_text_inputs_isolate_reading_keys_and_playback_interval_clamps_on_ente
     for id in ["page-input", "path-input", "interval-input"] {
         cx.update_window(fixture.window, |_, window, cx| {
             if id == "path-input" {
+                window.click("expand-sidebar", cx);
                 window.click("檔案", cx);
             }
             if id == "interval-input" {
@@ -1335,6 +1721,7 @@ fn desktop_noop_constrained_overdrag_preserves_preferred_width_and_settings_byte
     cx: &mut TestAppContext,
 ) {
     let mut settings = AppSettings::default();
+    settings.preferences.panel_layout.inspector_visible = true;
     settings.preferences.panel_layout.sidebar_width = 320;
     settings.preferences.panel_layout.inspector_width = 300;
     let fixture = fixture_with_settings(cx, settings);
@@ -1372,6 +1759,7 @@ fn desktop_consecutive_clamped_drags_preserve_untouched_preferences_and_reconcil
     cx: &mut TestAppContext,
 ) {
     let mut settings = AppSettings::default();
+    settings.preferences.panel_layout.inspector_visible = true;
     settings.preferences.panel_layout.sidebar_width = 320;
     settings.preferences.panel_layout.inspector_width = 360;
     let fixture = fixture_with_settings(cx, settings);

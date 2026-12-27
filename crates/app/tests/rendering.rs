@@ -5,6 +5,8 @@
 mod browser_sort_scroll;
 #[path = "support/browser_visual.rs"]
 mod browser_visual;
+#[path = "support/reader_menu.rs"]
+mod reader_menu;
 
 use gpui_kit::component::WindowExt;
 use gpui_kit::{
@@ -634,6 +636,9 @@ fn capture_language_states(
             "zh-TW",
         ),
     ];
+    cx.update_window(window, |_, window, cx| window.click("expand-sidebar", cx))
+        .unwrap();
+    settle(cx, window);
     let preferences = open_preferences(cx, window, view);
     for (language, id, _, component_locale) in LANGUAGES {
         reach_preference(cx, window, preferences, id);
@@ -672,14 +677,14 @@ fn capture_language_states(
                 }
             }
             // Also check the accessible reader menu on every platform.
-            window.click(("menu", 2usize), cx);
+            reader_menu::open_menu_section(window, language.text(Text::Zoom), cx);
         })
         .unwrap();
         settle(cx, window);
         cx.update_window(window, |_, window, cx| {
             assert!(
                 window
-                    .within("popup-menu")
+                    .within("submenu")
                     .find_by_label(language.text(Text::FitWindow))
                     .visible()
             );
@@ -763,8 +768,10 @@ fn assert_desktop_geometry(window: &Window, language: Language) {
         (
             "reader-toolbar",
             &[
+                "main-menu",
                 "open",
                 "sidebar-toggle",
+                "browser-toggle",
                 "mode-single",
                 "mode-spread",
                 "mode-continuous",
@@ -802,7 +809,13 @@ fn assert_desktop_geometry(window: &Window, language: Language) {
     if let Some(sidebar) = window.try_find("sidebar") {
         inside(sidebar.bounds(), viewport);
         disjoint(sidebar.bounds(), viewer);
-        assert_sidebar_tabs_in_bounds(window, language);
+        if let Some(expand) = window.try_find("expand-sidebar") {
+            assert_eq!(sidebar.bounds().size.width, px(80.));
+            inside(expand.bounds(), sidebar.bounds());
+            assert_eq!(expand.label(), Some(language.text(Text::ExpandSidebar)));
+        } else {
+            assert_sidebar_tabs_in_bounds(window, language);
+        }
     }
     if let Some(inspector) = window.try_find("inspector") {
         inside(inspector.bounds(), viewport);
@@ -814,13 +827,6 @@ fn assert_desktop_geometry(window: &Window, language: Language) {
             for other in &tabs[index + 1..] {
                 disjoint(window.find(*id).bounds(), window.find(*other).bounds());
             }
-        }
-    }
-    for index in 0..7usize {
-        let menu = window.find(("menu", index)).bounds();
-        inside(menu, viewport);
-        for other in index + 1..7 {
-            disjoint(menu, window.find(("menu", other)).bounds());
         }
     }
 }
@@ -1112,7 +1118,7 @@ fn browser_shell_bounds(window: &Window) -> Vec<Option<Bounds<gpui_kit::Pixels>>
     .into_iter()
     .map(|id| window.try_find(id).map(|node| node.bounds()))
     .collect();
-    bounds.extend((0..7usize).map(|index| Some(window.find(("menu", index)).bounds())));
+    bounds.push(Some(window.find("main-menu").bounds()));
     bounds
 }
 
@@ -1201,6 +1207,7 @@ fn capture_browser_states(cx: &mut HeadlessAppContext, temporary: &Path, folder:
     for language in Language::ALL {
         let mut settings = AppSettings::default();
         settings.preferences.language = language;
+        settings.preferences.panel_layout.inspector_visible = true;
         settings.preferences.panel_layout.sidebar_width = 272;
         settings.preferences.panel_layout.inspector_width = 300;
         let (sender, launches) = mpsc::channel();
@@ -1682,13 +1689,17 @@ fn capture_developer_states(cx: &mut HeadlessAppContext, temporary: &Path, folde
         );
         sender.send(vec![folder.to_path_buf()]).unwrap();
         settle(cx, reader);
-        for group in 0..7usize {
+        for section in [
+            Text::File,
+            Text::View,
+            Text::Zoom,
+            Text::Navigate,
+            Text::Bookmarks,
+            Text::Tools,
+            Text::Help,
+        ] {
             cx.update_window(reader, |_, w, cx| {
-                w.click(("menu", group), cx);
-                assert!(
-                    w.try_find("popup-menu").is_some_and(|menu| menu.visible()),
-                    "developer mode must not block menu {group}"
-                );
+                reader_menu::open_menu_section(w, language.text(section), cx);
                 w.press("escape", cx);
             })
             .unwrap();
@@ -1952,6 +1963,7 @@ fn open_reader(
 ) -> (AnyWindowHandle, Entity<ReaderView>) {
     let mut settings = AppSettings::default();
     settings.preferences.language = Language::TraditionalChinese;
+    settings.preferences.panel_layout.inspector_visible = true;
     open_reader_fixture(cx, settings_path, settings, None, launches)
 }
 
@@ -2126,16 +2138,29 @@ fn reader_workflow(
     }
 
     // Input focus must not trigger single-letter reading commands.
+    cx.update_window(window, |_, window, cx| window.click("page-input", cx))
+        .unwrap();
+    settle(&mut cx, window);
     cx.update_window(window, |_, window, cx| {
-        window.click("page-input", cx);
-        window.press(
-            if cfg!(target_os = "macos") {
-                "cmd-a"
-            } else {
-                "ctrl-a"
-            },
-            cx,
+        window.input("5", cx);
+        assert_eq!(window.find("page-input").value(), Some("5"));
+        assert!(
+            !window
+                .try_find("spread-end")
+                .is_some_and(|end| end.visible())
         );
+        window.press("escape", cx);
+    })
+    .unwrap();
+    settle(&mut cx, window);
+    cx.update_window(window, |_, window, cx| {
+        assert_eq!(window.find("page-input").value(), Some("1"));
+        assert!(window.find("spread-end").visible());
+        window.click("page-input", cx);
+    })
+    .unwrap();
+    settle(&mut cx, window);
+    cx.update_window(window, |_, window, cx| {
         window.input("5", cx);
         window.press("enter", cx);
     })
@@ -2226,15 +2251,10 @@ fn reader_workflow(
         .unwrap();
     }
     for _ in 0..2 {
-        cx.update_window(window, |_, window, cx| window.click(("menu", 0usize), cx))
-            .unwrap();
-        settle(&mut cx, window);
         cx.update_window(window, |_, window, cx| {
-            let item = window
-                .within("popup-menu")
-                .find_by_label(Language::TraditionalChinese.text(Text::IncludeSubfolders));
-            let menu = window.find("popup-menu").bounds();
-            window.click_at("popup-menu", item.bounds().center() - menu.origin, cx);
+            let language = Language::TraditionalChinese;
+            reader_menu::open_menu_section(window, language.text(Text::File), cx);
+            reader_menu::click_submenu_item(window, language.text(Text::IncludeSubfolders), cx);
         })
         .unwrap();
         settle(&mut cx, window);

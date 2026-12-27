@@ -12,7 +12,10 @@ mod developer_browser;
 mod developer_pairing;
 mod files;
 mod i18n;
+mod page_seek;
 mod preferences;
+#[path = "../../tests/support/reader_menu.rs"]
+mod reader_menu;
 mod release_notifications;
 mod startup;
 mod visual;
@@ -28,6 +31,7 @@ struct Fixture {
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let mut settings = AppSettings::default();
     settings.preferences.language = Language::TraditionalChinese;
+    settings.preferences.panel_layout.inspector_visible = true;
     fixture_with_settings(cx, settings)
 }
 
@@ -627,7 +631,7 @@ fn visible_animated_thumbnails_remain_cached_above_the_budget(cx: &mut TestAppCo
         assert!(view.thumbs[&0].allocation + view.thumbs[&1].allocation > THUMB_CACHE_BYTES);
         for _ in 0..5 {
             for index in 0..2 {
-                let _ = view.thumbnail(index, cx);
+                let _ = view.thumbnail(index, None, cx);
             }
             view.evict_cache(true, None, cx);
             assert_eq!(view.thumbs.len(), 2);
@@ -639,7 +643,7 @@ fn visible_animated_thumbnails_remain_cached_above_the_budget(cx: &mut TestAppCo
         }
         // A thumbnail can be released once it leaves the rendered list range.
         view.visible_thumbnails.borrow_mut().clear();
-        let _ = view.thumbnail(1, cx);
+        let _ = view.thumbnail(1, None, cx);
         view.evict_cache(true, None, cx);
         assert_eq!(view.thumbs.len(), 1);
         assert!(view.thumbs.contains_key(&1));
@@ -905,6 +909,7 @@ fn file_browser_history_fullscreen_and_slideshow_commands_work(cx: &mut TestAppC
     fixture.sender.send(vec![folder.clone()]).unwrap();
     pump(&fixture, cx);
     cx.update_window(fixture.window, |_, window, cx| {
+        window.click("expand-sidebar", cx);
         window.click("檔案", cx);
         window.click("path-input", cx);
         window.press(

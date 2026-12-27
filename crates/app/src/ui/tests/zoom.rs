@@ -865,6 +865,7 @@ fn native_panel_drags_remeasure_fitted_percentage_without_replacing_zoom_entitie
         .view
         .read_with(cx, |view, _| view.zoom_input.entity_id());
     cx.update_window(fixture.window, |_, window, cx| {
+        window.click("expand-sidebar", cx);
         window.click("zoom-trigger", cx);
         window.click("zoom-fit-width", cx);
     })
