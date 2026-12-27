@@ -190,6 +190,7 @@ fn panel_widths(width: f32, left: Option<u32>, right: Option<u32>) -> (f32, f32)
 const CONTROL_HEIGHT: f32 = 40.;
 const TOOLBAR_HEIGHT: f32 = 60.;
 const STATUS_HEIGHT: f32 = 55.;
+const STATUS_REVEAL_HEIGHT: f32 = 20.;
 const RAIL_WIDTH: f32 = 80.;
 const RAIL_ROW_HEIGHT: f32 = 116.;
 const PAGE_EDGE_FRACTION: f32 = 0.12;
@@ -391,6 +392,8 @@ pub struct ReaderView {
     viewer_size: Size<Pixels>,
     viewer_bounds: Bounds<Pixels>,
     controls_pending: bool,
+    status_focus: FocusHandle,
+    status_hovered: bool,
     page_input: Entity<InputState>,
     zoom_input: Entity<InputState>,
     zoom_open: bool,
@@ -622,6 +625,8 @@ impl ReaderView {
             viewer_size: size(px(800.), px(600.)),
             viewer_bounds: Bounds::default(),
             controls_pending: false,
+            status_focus: cx.focus_handle(),
+            status_hovered: false,
             page_input,
             zoom_input,
             zoom_open: false,
@@ -2697,7 +2702,7 @@ impl ReaderView {
         }
         group = group.child(resizable_panel().size_range(px(280.)..Pixels::MAX).child(
             match self.content_mode {
-                ContentMode::Reading => self.render_viewer(cx),
+                ContentMode::Reading => self.render_viewer(window, cx),
                 ContentMode::Browsing => self.render_browser(window, cx),
             },
         ));
@@ -3619,8 +3624,19 @@ impl ReaderView {
             )
     }
 
-    fn render_viewer(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn render_viewer(&self, window: &Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let language = self.language();
+        // Keep the horizontal scrollbar reachable above the fullscreen reveal strip.
+        let horizontal_bar = |handle: &gpui_kit::ScrollHandle| {
+            let bar = Scrollbar::horizontal(handle);
+            if window.is_fullscreen() {
+                let mut bounds = self.viewer_bounds;
+                bounds.size.height = (bounds.size.height - px(STATUS_REVEAL_HEIGHT)).max(px(0.));
+                bar.viewport_bounds(bounds)
+            } else {
+                bar
+            }
+        };
         self.visible.borrow_mut().clear();
         // These colors are document-background preferences, not UI chrome colors.
         let background = background_color(self.reader.settings.preferences.background);
@@ -3716,7 +3732,7 @@ impl ReaderView {
                         .size_full(),
                     ),
                 )
-                .child(Scrollbar::horizontal(&self.horizontal_scroll))
+                .child(horizontal_bar(&self.horizontal_scroll))
                 .child(Scrollbar::vertical(&self.continuous).mode(ScrollbarMode::Always))
                 .into_any_element()
         } else {
@@ -3769,7 +3785,7 @@ impl ReaderView {
                         .absolute()
                         .inset_0()
                         .child(Scrollbar::vertical(&self.paged_scroll))
-                        .child(Scrollbar::horizontal(&self.paged_scroll)),
+                        .child(horizontal_bar(&self.paged_scroll)),
                 )
                 .into_any_element()
         };
@@ -3823,7 +3839,7 @@ impl ReaderView {
             )
             .child(
                 canvas(
-                    move |bounds, _, cx| {
+                    move |bounds, window, cx| {
                         let view = bounds_view.clone();
                         cx.defer(move |cx| {
                             _ = view.update(cx, |this, cx| {
@@ -3834,13 +3850,14 @@ impl ReaderView {
                                 }
                             });
                         });
+                        window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal)
                     },
-                    move |bounds, _, window, _| {
+                    move |_, hitbox, window, _| {
                         let view = view.clone();
                         window.on_mouse_event(
                             move |event: &gpui_kit::ScrollEvent, phase, window, cx| {
                                 if phase == gpui_kit::DispatchPhase::Capture
-                                    && bounds.contains(&event.position)
+                                    && hitbox.should_handle_scroll(window)
                                 {
                                     if !event.modifiers.control {
                                         _ = view.update(cx, |this, _| {
@@ -3986,10 +4003,23 @@ impl ReaderView {
             })
     }
 
-    fn render_status(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn render_status(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let language = self.language();
         let count = self.page_count();
         let opened = count > 0 && self.content_mode == ContentMode::Reading;
+        let floating = opened && window.is_fullscreen();
+        if !floating {
+            self.status_hovered = false;
+        }
+        let control_focused =
+            !self.status_focus.is_focused(window) && self.status_focus.contains_focused(window, cx);
+        let hidden = floating
+            && !self.status_hovered
+            && !control_focused
+            && !matches!(self.page_seek, PageSeek::Drag(_) | PageSeek::Keyboard(_))
+            && !self.info_open
+            && !self.message_error
+            && !self.developer.busy();
         let partner = self.reader.spread_partner().filter(|_| opened);
         let page_label = if partner.is_some() {
             Text::SpreadStart
@@ -4113,10 +4143,30 @@ impl ReaderView {
             .flex()
             .flex_col()
             .flex_none()
-            .border_t_1()
-            .border_color(cx.theme().border)
+            .when(floating, |bar| {
+                bar.absolute()
+                    .bottom_0()
+                    .w_full()
+                    .occlude()
+                    .track_focus(&self.status_focus)
+                    .hover_listener_mode(gpui_kit::HoverListenerMode::InputModalityIndependent)
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.status_hovered = *hovered;
+                        cx.notify();
+                    }))
+            })
+            .when(hidden, |bar| bar.h(px(STATUS_REVEAL_HEIGHT)))
+            .when(!hidden, |bar| {
+                bar.bg(cx.theme().background)
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+            })
             .child(
                 div()
+                    // Keep controls in the focus order, but out of the edge's hit area.
+                    .when(hidden, |row| {
+                        row.absolute().top(px(STATUS_REVEAL_HEIGHT)).w_full()
+                    })
                     .flex()
                     .items_center()
                     .gap_3()
@@ -4151,6 +4201,7 @@ impl ReaderView {
                 bar.child(
                     div()
                         .id("status-error-detail")
+                        .test_support()
                         .text_xs()
                         .px_3()
                         .pb_2()
@@ -4213,7 +4264,7 @@ impl Render for ReaderView {
             .child(self.render_chrome(window.viewport_size().width, bookmark, cx))
             .child(self.render_release_notice(cx))
             .child(workspace)
-            .child(self.render_status(cx))
+            .child(self.render_status(window, cx))
             .when(
                 self.pending_drop.is_some() && cx.has_active_drag(),
                 |root| {

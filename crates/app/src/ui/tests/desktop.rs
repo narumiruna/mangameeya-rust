@@ -193,6 +193,216 @@ fn ctrl_wheel(window: &mut Window, position: gpui_kit::Point<Pixels>, cx: &mut A
 }
 
 #[gpui_kit::test]
+fn fullscreen_status_overlays_the_book_without_moving_the_pages_or_sidebar(
+    cx: &mut TestAppContext,
+) {
+    let fixture = fixture_with_settings(cx, AppSettings::default());
+    fixture
+        .sender
+        .send(vec![book(&fixture, "fullscreen", 24)])
+        .unwrap();
+    pump(&fixture, cx);
+    for ((width, height), mode) in
+        SIZES
+            .into_iter()
+            .zip(["mode-spread", "mode-single", "mode-continuous"])
+    {
+        resize(&fixture, width, height, cx);
+        let (before, status) = cx
+            .update_window(fixture.window, |_, window, cx| {
+                window.click(mode, cx);
+                let before = window.find("viewer").bounds();
+                let toolbar = window.find("reader-toolbar").bounds();
+                let sidebar = window.try_find("sidebar").map(|s| s.bounds().size.width);
+                window.press("f11", cx);
+                let viewer = window.find("viewer").bounds();
+                assert_eq!(viewer.bottom(), px(height));
+                assert_eq!(viewer.top(), before.top());
+                assert_eq!(
+                    viewer.size.height - before.size.height,
+                    px(STATUS_HEIGHT + 1.)
+                );
+                assert_eq!(window.find("reader-toolbar").bounds(), toolbar);
+                assert_eq!(
+                    window.try_find("sidebar").map(|s| s.bounds().size.width),
+                    sidebar
+                );
+                let near = point(viewer.center().x, px(height - 24.));
+                window.pointer_move(near, None, cx);
+                assert!(window.find("page-input").bounds().top() >= px(height));
+                let edge = point(viewer.left() + px(9.), px(height - 5.));
+                window.pointer_move(edge, None, cx);
+                let status = window.find("reader-status").bounds();
+                assert_eq!(status.bottom(), px(height));
+                assert_eq!(status.size.height, px(STATUS_HEIGHT + 1.));
+                inside(window.find("page-input").bounds(), status);
+                assert_eq!(window.find("viewer").bounds(), viewer);
+                let zoom = fixture.view.read(cx).reader.zoom;
+                ctrl_wheel(window, edge, cx);
+                assert_eq!(fixture.view.read(cx).reader.zoom, zoom);
+                window.pointer_move(near, None, cx);
+                assert_eq!(window.find("reader-status").bounds(), status);
+                window.pointer_move(viewer.center(), None, cx);
+                assert!(window.find("page-input").bounds().top() >= px(height));
+                // A tap in the reveal strip must not also turn a page on the canvas.
+                window.pointer_down(edge, MouseButton::Left, cx);
+                window.pointer_up(edge, MouseButton::Left, cx);
+                (before, status)
+            })
+            .unwrap();
+        pump(&fixture, cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            assert_eq!(fixture.view.read(cx).reader.current, 0);
+            assert_eq!(window.find("reader-status").bounds(), status);
+            let blank = point(px(6.), status.center().y);
+            window.pointer_down(blank, MouseButton::Left, cx);
+            window.pointer_up(blank, MouseButton::Left, cx);
+            window.pointer_move(before.center(), None, cx);
+            assert!(
+                window.find("page-input").bounds().top() >= px(height),
+                "a click on the bar background must not pin it"
+            );
+            window.press("escape", cx);
+            assert!(!window.is_fullscreen());
+            assert_eq!(window.find("viewer").bounds(), before);
+            assert_eq!(window.find("reader-status").bounds(), status);
+            if mode == "mode-spread" {
+                window.click("sidebar-toggle", cx);
+            }
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn fullscreen_status_stays_open_for_focus_info_and_slider_drags(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    fixture
+        .sender
+        .send(vec![book(&fixture, "fullscreen-controls", 24)])
+        .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.press("f11", cx);
+        window.press("shift-tab", cx);
+        assert_eq!(window.find("info-trigger").focused(), Some(true));
+        for _ in 0..4 {
+            if window.find("page-input").focused() == Some(true) {
+                break;
+            }
+            window.press("shift-tab", cx);
+        }
+        assert_eq!(window.find("page-input").focused(), Some(true));
+        inside(
+            window.find("page-input").bounds(),
+            window.find("reader-status").bounds(),
+        );
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        let viewer = window.find("viewer").bounds();
+        let edge = point(viewer.center().x, viewer.bottom() - px(6.));
+        window.input("18", cx);
+        window.pointer_move(edge, None, cx);
+        window.pointer_move(viewer.center(), None, cx);
+        assert_eq!(window.find("page-input").value(), Some("18"));
+        assert!(window.find("page-input").bounds().bottom() < viewer.bottom());
+        window.press("escape", cx);
+        assert!(window.is_fullscreen());
+        assert!(window.find("page-input").bounds().top() >= viewer.bottom());
+        window.pointer_move(edge, None, cx);
+        window.click("info-trigger", cx);
+        window.pointer_move(viewer.center(), None, cx);
+        assert!(
+            window.find("info-panel").bounds().bottom()
+                <= window.find("reader-status").bounds().top()
+        );
+        assert!(window.find("info-trigger").bounds().bottom() < viewer.bottom());
+        window.press("escape", cx);
+        assert!(window.is_fullscreen());
+        assert!(window.try_find("info-panel").is_none());
+        assert!(window.find("page-input").bounds().top() >= viewer.bottom());
+        window.pointer_move(edge, None, cx);
+        let track = window.find("page-seek").bounds();
+        window.pointer_down(track.center(), MouseButton::Left, cx);
+        let outside = point(track.center().x, viewer.center().y);
+        window.pointer_move(outside, Some(MouseButton::Left), cx);
+        assert!(window.try_find("page-preview").is_some());
+        assert_eq!(window.find("page-seek").bounds(), track);
+        assert_eq!(fixture.view.read(cx).reader.current, 0);
+        window.pointer_up(outside, MouseButton::Left, cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        let viewer = window.find("viewer").bounds();
+        assert_eq!(fixture.view.read(cx).reader.current, 12);
+        assert!(window.find("page-input").bounds().top() >= viewer.bottom());
+
+        window.press("backspace", cx);
+        assert_eq!(fixture.view.read(cx).content_mode, ContentMode::Browsing);
+        assert_eq!(
+            window.find("reader-status").bounds().size.height,
+            px(STATUS_HEIGHT + 1.)
+        );
+        window.press("escape", cx);
+        assert!(window.is_fullscreen());
+        assert!(window.find("page-input").bounds().top() >= viewer.bottom());
+        fixture.view.update(cx, |view, cx| {
+            view.set_localized_message(Text::InvalidPage, vec![], true, cx)
+        });
+        window.render_frame(cx);
+        assert!(window.find("status-error-detail").bounds().bottom() <= viewer.bottom());
+        assert!(window.find("page-input").bounds().bottom() < viewer.bottom());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn fullscreen_status_leaves_the_horizontal_scrollbar_reachable(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    fixture
+        .sender
+        .send(vec![book(&fixture, "wide-page", 3)])
+        .unwrap();
+    resize(&fixture, 800., 540., cx);
+    cx.update_window(fixture.window, |_, window, cx| window.press("f11", cx))
+        .unwrap();
+    for mode in ["mode-single", "mode-continuous"] {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.click(mode, cx);
+            fixture
+                .view
+                .update(cx, |view, cx| view.apply_zoom(8., window, cx));
+        })
+        .unwrap();
+        pump(&fixture, cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            let view = fixture.view.read(cx);
+            let handle = if mode == "mode-single" {
+                &view.paged_scroll
+            } else {
+                &view.horizontal_scroll
+            }
+            .clone();
+            let viewer = window.find("viewer").bounds();
+            let track = point(
+                viewer.right() - px(36.),
+                viewer.bottom() - px(STATUS_REVEAL_HEIGHT + 4.),
+            );
+            window.pointer_move(track, None, cx);
+            window.pointer_down(track, MouseButton::Left, cx);
+            window.pointer_up(track, MouseButton::Left, cx);
+            assert!(handle.offset().x < px(0.), "{mode} {:?}", handle.offset());
+            assert!(window.find("page-input").bounds().top() >= viewer.bottom());
+            assert_eq!(fixture.view.read(cx).reader.current, 0);
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn desktop_all_locales_sizes_and_tabs_keep_controls_and_reader_separate(cx: &mut TestAppContext) {
     let mut settings = AppSettings::default();
     settings.preferences.panel_layout.inspector_visible = true;
