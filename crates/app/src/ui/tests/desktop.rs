@@ -349,12 +349,59 @@ fn fullscreen_status_stays_open_for_focus_info_and_slider_drags(cx: &mut TestApp
         window.press("escape", cx);
         assert!(window.is_fullscreen());
         assert!(window.find("page-input").bounds().top() >= viewer.bottom());
-        fixture.view.update(cx, |view, cx| {
-            view.set_localized_message(Text::InvalidPage, vec![], true, cx)
-        });
-        window.render_frame(cx);
-        assert!(window.find("status-error-detail").bounds().bottom() <= viewer.bottom());
-        assert!(window.find("page-input").bounds().bottom() < viewer.bottom());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn fullscreen_status_can_hide_without_losing_the_error(cx: &mut TestAppContext) {
+    let fixture = fixture(cx);
+    fixture
+        .sender
+        .send(vec![book(&fixture, "fullscreen-error", 4)])
+        .unwrap();
+    pump(&fixture, cx);
+    let viewer = cx
+        .update_window(fixture.window, |_, window, cx| {
+            window.press("f11", cx);
+            window.find("viewer").bounds()
+        })
+        .unwrap();
+    let edge = point(viewer.center().x, viewer.bottom() - px(5.));
+    for action in ["pagedown", "escape", "click"] {
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.pointer_move(edge, None, cx);
+            replace_input(window, "page-input", "bad", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        pump(&fixture, cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.pointer_move(viewer.center(), None, cx);
+            assert!(window.find("status-error-detail").bounds().bottom() <= viewer.bottom());
+            let error = fixture.view.read(cx).message.clone();
+            if action == "click" {
+                window.click("viewer", cx);
+            } else {
+                window.press(action, cx);
+            }
+            assert!(window.is_fullscreen(), "{action}");
+            assert_eq!(window.find("viewer").bounds(), viewer);
+            assert!(window.try_find("status-error-detail").is_none(), "{action}");
+            assert!(window.find("page-input").bounds().top() >= viewer.bottom());
+            assert_eq!(fixture.view.read(cx).reader.current, 1);
+            window.pointer_move(edge, None, cx);
+            assert_eq!(window.find("status-message").label(), Some(error.as_str()));
+            assert!(window.try_find("status-error-detail").is_some());
+            window.pointer_move(viewer.center(), None, cx);
+            assert!(window.find("page-input").bounds().top() >= viewer.bottom());
+        })
+        .unwrap();
+    }
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.press("escape", cx);
+        assert!(!window.is_fullscreen());
+        assert!(window.try_find("status-error-detail").is_some());
     })
     .unwrap();
 }

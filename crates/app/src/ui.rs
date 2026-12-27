@@ -394,6 +394,7 @@ pub struct ReaderView {
     controls_pending: bool,
     status_focus: FocusHandle,
     status_hovered: bool,
+    pinned_error_page: Option<usize>,
     page_input: Entity<InputState>,
     zoom_input: Entity<InputState>,
     zoom_open: bool,
@@ -627,6 +628,7 @@ impl ReaderView {
             controls_pending: false,
             status_focus: cx.focus_handle(),
             status_hovered: false,
+            pinned_error_page: None,
             page_input,
             zoom_input,
             zoom_open: false,
@@ -831,6 +833,7 @@ impl ReaderView {
         self.message = self.language().format(text, &args);
         self.message_translation = (text, args);
         self.message_error = error;
+        self.pinned_error_page = error.then_some(self.reader.current);
         self.confirmation_page = (!error
             && !matches!(text, Text::BookOpening | Text::BookOpened)
             && self.reader.book.is_some())
@@ -1768,7 +1771,12 @@ impl ReaderView {
                     return;
                 }
                 if window.is_fullscreen() {
-                    window.toggle_fullscreen();
+                    if self.pinned_error_page.take().is_some() {
+                        self.status_hovered = false;
+                        cx.notify();
+                    } else {
+                        window.toggle_fullscreen();
+                    }
                 }
                 self.focus.focus(window, cx);
             }
@@ -3822,6 +3830,9 @@ impl ReaderView {
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
                     this.focus.focus(window, cx);
+                    if this.pinned_error_page.take().is_some() {
+                        cx.notify();
+                    }
                     let bounds = this.viewer_bounds;
                     let width = f32::from(this.viewer_size.width);
                     let x = f32::from(event.position.x - bounds.origin.x);
@@ -4011,6 +4022,10 @@ impl ReaderView {
         if !floating {
             self.status_hovered = false;
         }
+        // Returning to the book hides the overlay, not the error in the status bar.
+        self.pinned_error_page = self
+            .pinned_error_page
+            .filter(|&page| floating && page == self.reader.current);
         let control_focused =
             !self.status_focus.is_focused(window) && self.status_focus.contains_focused(window, cx);
         let hidden = floating
@@ -4018,7 +4033,7 @@ impl ReaderView {
             && !control_focused
             && !matches!(self.page_seek, PageSeek::Drag(_) | PageSeek::Keyboard(_))
             && !self.info_open
-            && !self.message_error
+            && self.pinned_error_page.is_none()
             && !self.developer.busy();
         let partner = self.reader.spread_partner().filter(|_| opened);
         let page_label = if partner.is_some() {
@@ -4197,7 +4212,7 @@ impl ReaderView {
                     )
                     .child(div().flex().flex_1().min_w_0().justify_end().child(info)),
             )
-            .when(self.message_error, |bar| {
+            .when(self.message_error && !hidden, |bar| {
                 bar.child(
                     div()
                         .id("status-error-detail")

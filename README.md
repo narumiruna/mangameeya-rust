@@ -127,7 +127,7 @@ The reader has one always-visible toolbar. Open **Main menu** at the top left fo
 
 The **Single page / Two pages / Continuous** buttons select a mode directly. Selecting the current mode again does not change it.
 Mode changes keep the current fit mode or custom zoom. `S` and `C` keep their existing toggle behavior.
-Press `F11` to read in fullscreen. The toolbar stays visible and the side panels retain their current state. Move the pointer to the bottom edge, tap it, or move keyboard focus to a bottom control to show the bar over the comic. The pages do not move. The bar stays visible while you edit a page number, drag the slider, view page information, or have an error to read. Exit fullscreen to restore the fixed bottom bar.
+Press `F11` to read in fullscreen. The toolbar stays visible and the side panels retain their current state. Move the pointer to the bottom edge, tap it, or move keyboard focus to a bottom control to show the bar over the comic. The pages do not move. The bar stays visible while you edit a page number, drag the slider, or view page information. An error also shows the bar. Press `Esc`, click the comic, or turn the page to hide it. The error is still there when you show the bar again. Exit fullscreen to restore the fixed bottom bar.
 The GPUI Kit interface follows the system’s light or dark appearance. It uses ActiveTheme, neutral accents, and Lucide icons.
 
 You can hide each panel independently. Drag the edge of the full sidebar or right panel to resize it. The reader restores both panels’ visibility and preferred widths at startup.
