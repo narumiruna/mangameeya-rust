@@ -113,26 +113,41 @@ impl Reader {
         self.navigate(self.current.saturating_sub(self.navigation_step()))
     }
 
+    pub(crate) fn is_forward(&self, direction: Direction) -> bool {
+        (direction == Direction::Left) == self.settings.preferences.rtl
+    }
+
+    pub(crate) fn can_turn(&self, direction: Direction) -> bool {
+        if self.is_forward(direction) {
+            self.current + 1 < self.page_count()
+        } else {
+            self.current > 0
+        }
+    }
+
     /// Apply a screen/arrow direction. "Next" itself always increases the index.
     pub fn navigate_direction(&mut self, direction: Direction) -> bool {
-        if (direction == Direction::Left) == self.settings.preferences.rtl {
+        if self.is_forward(direction) {
             self.next()
         } else {
             self.previous()
         }
     }
 
+    pub(crate) fn spread_partner(&self) -> Option<usize> {
+        let next = self.current.checked_add(1)?;
+        (self.settings.preferences.mode == ReadingMode::Spread && next < self.page_count())
+            .then_some(next)
+    }
+
     /// Pages in a logical paged view, or the active page in continuous mode.
     /// A continuous renderer owns the full scroll list and loads pages on demand.
     pub fn visible_indices(&self) -> Vec<usize> {
-        let count = self.page_count();
-        if self.current >= count {
+        if self.current >= self.page_count() {
             return Vec::new();
         }
         let mut indices = vec![self.current];
-        if self.settings.preferences.mode == ReadingMode::Spread && self.current < count - 1 {
-            indices.push(self.current + 1);
-        }
+        indices.extend(self.spread_partner());
         indices
     }
 

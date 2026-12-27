@@ -388,8 +388,11 @@ fn close_menu_stays_available_for_the_retained_book_while_browsing(cx: &mut Test
     .unwrap();
     pump(&fixture, cx);
     cx.update_window(fixture.window, |_, window, cx| {
-        window.click(("menu", 0usize), cx);
-        let item = window.find_by_label(Language::TraditionalChinese.text(Text::CloseComic));
+        let language = fixture.view.read(cx).language();
+        reader_menu::open_menu_section(window, language.text(Text::File), cx);
+        let item = window
+            .within("submenu")
+            .find_by_label(language.text(Text::CloseComic));
         assert_ne!(item.disabled(), Some(true));
         window.press("escape", cx);
     })

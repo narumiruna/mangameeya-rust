@@ -80,7 +80,7 @@ impl Default for PanelLayoutPreferences {
         Self {
             sidebar_width: 224,
             inspector_width: 256,
-            inspector_visible: true,
+            inspector_visible: false,
         }
     }
 }
@@ -594,7 +594,7 @@ mod tests {
             PanelLayoutPreferences {
                 sidebar_width: 224,
                 inspector_width: 256,
-                inspector_visible: true,
+                inspector_visible: false,
             }
         );
         assert_eq!(preferences.background, Background::Black);
@@ -658,21 +658,21 @@ mod tests {
         let path = directory.path().join("settings.json");
         let book = PathBuf::from("books/日本語.cbz");
         for (preferences, sidebar_width, inspector_width, inspector_visible, sidebar) in [
-            (r#"{}"#, 224, 256, true, true),
-            (r#"{"sidebar":false}"#, 224, 256, true, false),
-            (r#"{"panel_layout":{}}"#, 224, 256, true, true),
+            (r#"{}"#, 224, 256, false, true),
+            (r#"{"sidebar":false}"#, 224, 256, false, false),
+            (r#"{"panel_layout":{}}"#, 224, 256, false, true),
             (
                 r#"{"panel_layout":{"sidebar_width":280}}"#,
                 280,
                 256,
-                true,
+                false,
                 true,
             ),
             (
                 r#"{"panel_layout":{"inspector_width":300}}"#,
                 224,
                 300,
-                true,
+                false,
                 true,
             ),
             (
@@ -1056,7 +1056,7 @@ mod tests {
         expected["preferences"]["panel_layout"] = serde_json::json!({
             "sidebar_width": 224,
             "inspector_width": 256,
-            "inspector_visible": true
+            "inspector_visible": false
         });
         assert_eq!(saved, expected);
         assert!(settings.bookmark_images.is_empty());

@@ -26,7 +26,11 @@ gpui_kit::assets::icon_assets!(
         Info,
         LocateFixed,
         Maximize,
+        Library,
+        Menu,
         PanelLeft,
+        PanelLeftClose,
+        PanelLeftOpen,
         RefreshCw,
         RotateCcw,
         RotateCw,
@@ -37,6 +41,11 @@ gpui_kit::assets::icon_assets!(
         X,
     ]
 );
+
+pub(super) const RAIL_BOOKMARK: &[u8] =
+    br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14">
+  <path d="M2.5 3Q2.5 1.5 4 1.5H10Q11.5 1.5 11.5 3V12.5L7 10L2.5 12.5Z"/>
+</svg>"#;
 
 /// The default GPUI Kit bundle does not contain every reader icon.
 pub struct ReaderAssets;
@@ -93,7 +102,11 @@ mod tests {
             IconName::FolderOpen,
             IconName::Info,
             IconName::Maximize,
+            IconName::Library,
+            IconName::Menu,
             IconName::PanelLeft,
+            IconName::PanelLeftClose,
+            IconName::PanelLeftOpen,
             IconName::RotateCcw,
             IconName::RotateCw,
             IconName::Rows3,

@@ -2,19 +2,22 @@
 
 mod assets;
 mod browser;
+mod chrome;
 mod developer;
 mod developer_session;
 mod files;
+mod page_seek;
 mod preferences;
 mod release_notifications;
 pub use assets::ReaderAssets;
+use page_seek::PageSeek;
 
 use crate::{
     book::{self, Book, DirectoryListing, EntryKind},
     i18n::{Language, Text},
     imaging::{self, Filters},
     instance::{self, Instance, PrimaryInstance},
-    reader::Reader,
+    reader::{Direction as PageDirection, Reader},
     settings::{AppSettings, Background, FitMode, ReadingMode, SidebarMode},
 };
 use gpui_kit::assets::IconName;
@@ -22,7 +25,7 @@ use gpui_kit::base::TestTextExt;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
     button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState},
+    input::{Escape as InputEscape, Input, InputEvent, InputState},
     menu::{DropdownMenu, PopupMenu},
     popover::Popover,
     resizable::{ResizableState, h_resizable, resizable_panel},
@@ -61,6 +64,7 @@ enum Command {
     Quit,
     Sidebar,
     Thumbnails,
+    ExpandThumbnails,
     Inspector,
     ToggleRecursiveFolder,
     Single,
@@ -183,10 +187,12 @@ fn panel_widths(width: f32, left: Option<u32>, right: Option<u32>) -> (f32, f32)
     (left, right)
 }
 
-const CONTROL_HEIGHT: f32 = 34.;
-const TOOLBAR_HEIGHT: f32 = 59.;
-const MENU_HEIGHT: f32 = 30.;
-const STATUS_HEIGHT: f32 = 47.;
+const CONTROL_HEIGHT: f32 = 40.;
+const TOOLBAR_HEIGHT: f32 = 60.;
+const STATUS_HEIGHT: f32 = 55.;
+const RAIL_WIDTH: f32 = 80.;
+const RAIL_ROW_HEIGHT: f32 = 116.;
+const PAGE_EDGE_FRACTION: f32 = 0.12;
 
 fn background_color(background: Background) -> gpui_kit::Hsla {
     gpui_kit::rgb(match background {
@@ -378,6 +384,7 @@ pub struct ReaderView {
     continuous: ListState,
     continuous_target: Option<usize>,
     thumbnails: ListState,
+    thumbnails_expanded: bool,
     files_ui: files::FilesUi,
     paged_scroll: gpui_kit::ScrollHandle,
     horizontal_scroll: gpui_kit::ScrollHandle,
@@ -387,9 +394,13 @@ pub struct ReaderView {
     page_input: Entity<InputState>,
     zoom_input: Entity<InputState>,
     zoom_open: bool,
+    main_menu_open: bool,
+    bookmark_menu_open: bool,
     path_input: Entity<InputState>,
     interval_input: Entity<InputState>,
     page_slider: Entity<SliderState>,
+    seek_focus: FocusHandle,
+    page_seek: PageSeek,
     filter_sliders: [Entity<SliderState>; 3],
     inspector_tab: InspectorTab,
     info_open: bool,
@@ -399,6 +410,7 @@ pub struct ReaderView {
     message: String,
     message_translation: (Text, Vec<(&'static str, String)>),
     message_error: bool,
+    confirmation_page: Option<usize>,
     dirty: bool,
     saving: bool,
     save_lock: Arc<Mutex<()>>,
@@ -441,19 +453,27 @@ impl ReaderView {
         ];
         let panel_state = cx.new(|_| ResizableState::default());
         let mut subscriptions = vec![cx.observe(&panel_state, |_, _, cx| cx.notify())];
+        subscriptions.push(cx.observe_window_appearance(window, |_, window, cx| {
+            sync_reader_theme(window.appearance(), cx);
+        }));
         subscriptions.push(cx.subscribe_in(
             &page_input,
             window,
-            |this, input, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. })
-                    && this.content_mode == ContentMode::Reading
-                {
+            |this, input, event, window, cx| match event {
+                InputEvent::Focus => input.update(cx, |state, cx| state.select_all(window, cx)),
+                InputEvent::Change => cx.notify(),
+                InputEvent::Blur => {
+                    this.sync_page_input(window, cx);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } if this.content_mode == ContentMode::Reading => {
                     match input.read(cx).value().trim().parse::<usize>() {
                         Ok(page) => this.navigate(page.saturating_sub(1), window, cx),
                         Err(_) => this.set_localized_message(Text::InvalidPage, vec![], true, cx),
                     }
                     this.focus.focus(window, cx);
                 }
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe_in(
@@ -491,20 +511,22 @@ impl ReaderView {
                 }
             }),
         );
+        let seek_focus = cx.focus_handle().tab_stop(true);
         subscriptions.push(
             cx.subscribe_in(&page_slider, window, |this, _, event, window, cx| {
-                if let SliderEvent::Change(value) = event
-                    && this.content_mode == ContentMode::Reading
-                {
-                    let count = this.page_count().saturating_sub(1);
-                    this.navigate(
-                        (value.start() / 100. * count as f32).round() as usize,
-                        window,
-                        cx,
-                    );
-                }
+                this.page_slider_event(event, window, cx);
             }),
         );
+        subscriptions.push(cx.on_blur(&seek_focus, window, |this, window, cx| {
+            if matches!(this.page_seek, PageSeek::Keyboard(_)) {
+                this.cancel_seek(window, cx);
+            }
+        }));
+        subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.cancel_seek(window, cx);
+            }
+        }));
         for (filter, slider) in filter_sliders.iter().enumerate() {
             subscriptions.push(
                 cx.subscribe_in(slider, window, move |this, _, event, _, cx| {
@@ -593,6 +615,7 @@ impl ReaderView {
             continuous,
             continuous_target: None,
             thumbnails,
+            thumbnails_expanded: false,
             files_ui,
             paged_scroll: Default::default(),
             horizontal_scroll: Default::default(),
@@ -602,9 +625,13 @@ impl ReaderView {
             page_input,
             zoom_input,
             zoom_open: false,
+            main_menu_open: false,
+            bookmark_menu_open: false,
             path_input,
             interval_input,
             page_slider,
+            seek_focus,
+            page_seek: PageSeek::Idle,
             filter_sliders,
             inspector_tab: InspectorTab::Image,
             info_open: false,
@@ -616,6 +643,7 @@ impl ReaderView {
                 (Text::SettingsError, vec![("error", error)])
             }),
             message_error: warning.is_some(),
+            confirmation_page: None,
             dirty: false,
             saving: false,
             save_lock: Arc::default(),
@@ -630,6 +658,7 @@ impl ReaderView {
             _subscriptions: subscriptions,
         };
         view.update_language(window, cx);
+        view.sync_page_slider(window, cx);
         let home = initial_directory();
         view.browse(home.clone(), window, cx);
         view.files_browse(home, false, window, cx);
@@ -744,6 +773,7 @@ impl ReaderView {
             }
             Change::Direction(value) if self.reader.settings.preferences.rtl != value => {
                 self.reader.settings.preferences.rtl = value;
+                self.sync_page_slider(window, cx);
                 self.dirty = true;
                 self.relayout(cx);
             }
@@ -796,7 +826,25 @@ impl ReaderView {
         self.message = self.language().format(text, &args);
         self.message_translation = (text, args);
         self.message_error = error;
+        self.confirmation_page = (!error
+            && !matches!(text, Text::BookOpening | Text::BookOpened)
+            && self.reader.book.is_some())
+        .then_some(self.reader.current);
         cx.notify();
+    }
+
+    fn show_book_title(&mut self, cx: &mut Context<Self>) {
+        if let Some(book) = &self.reader.book {
+            self.set_localized_message(
+                Text::BookOpened,
+                vec![
+                    ("title", book.title.clone()),
+                    ("count", book.pages.len().to_string()),
+                ],
+                false,
+                cx,
+            );
+        }
     }
 
     fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
@@ -838,7 +886,7 @@ impl ReaderView {
         self.message = language.format(self.message_translation.0, &self.message_translation.1);
     }
 
-    fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_page_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         let page = if self.page_count() == 0 {
             "—".to_owned()
         } else {
@@ -846,24 +894,19 @@ impl ReaderView {
         };
         self.page_input
             .update(cx, |input, cx| input.set_value(page, window, cx));
-        self.sync_zoom_input(false, window, cx);
-        let maximum = self.page_count().saturating_sub(1).max(1);
-        let progress = self.reader.current as f32 / maximum as f32 * 100.;
-        self.page_slider
-            .update(cx, |slider, cx| slider.set_value(progress, window, cx));
+    }
+
+    fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
-            .thumbnails
-            .bounds_for_item(self.reader.current)
-            .is_none()
+            .confirmation_page
+            .is_some_and(|page| page != self.reader.current)
         {
-            // Unmeasured virtual rows have no height to reveal against yet.
-            self.thumbnails.scroll_to(ListOffset {
-                item_ix: self.reader.current,
-                offset_in_item: px(0.),
-            });
-        } else {
-            self.thumbnails.scroll_to_reveal_item(self.reader.current);
+            self.show_book_title(cx);
         }
+        self.sync_page_input(window, cx);
+        self.sync_zoom_input(false, window, cx);
+        self.sync_page_slider(window, cx);
+        self.reveal_thumbnails();
         self.dirty = true;
         cx.notify();
     }
@@ -958,8 +1001,10 @@ impl ReaderView {
             self.errors.retain(|(_, thumb), _| *thumb);
             self.relayout(cx);
         }
+        // The bookmark menu names a specific update target. Keep it on that page.
         if self.content_mode == ContentMode::Reading
             && !self.developer.busy()
+            && !self.bookmark_menu_open
             && self.reader.slideshow
             && Instant::now() >= self.next_slide
         {
@@ -974,6 +1019,7 @@ impl ReaderView {
             }
         }
         if self.content_mode == ContentMode::Reading
+            && !self.bookmark_menu_open
             && self.reader.settings.preferences.mode == ReadingMode::Continuous
             && self.reader.book.is_some()
             && self.continuous_target.is_none()
@@ -1059,6 +1105,8 @@ impl ReaderView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_seek(window, cx);
+        self.bookmark_menu_open = false;
         self.info_open = false;
         self.zoom_open = false;
         self.focus.focus(window, cx);
@@ -1153,7 +1201,7 @@ impl ReaderView {
                         let count = view.page_count();
                         view.continuous
                             .reset_with_uniform_height(count, view.viewer_size.height);
-                        view.thumbnails.reset_with_uniform_height(count, px(174.));
+                        view.reset_thumbnails();
                         view.continuous.scroll_to(ListOffset {
                             item_ix: view.reader.current,
                             offset_in_item: px(0.),
@@ -1168,15 +1216,7 @@ impl ReaderView {
                             window,
                             cx,
                         );
-                        view.set_localized_message(
-                            Text::BookOpened,
-                            vec![
-                                ("title", view.reader.book.as_ref().unwrap().title.clone()),
-                                ("count", count.to_string()),
-                            ],
-                            false,
-                            cx,
-                        );
+                        view.show_book_title(cx);
                         let current = view.reader.current;
                         for index in current.saturating_sub(1)..(current + 3).min(count) {
                             view.wanted.borrow_mut().insert((index, false));
@@ -1405,8 +1445,10 @@ impl ReaderView {
         self.open_revision += 1;
         self.opening = None;
         self.reader.slideshow = false;
+        self.bookmark_menu_open = false;
         self.zoom_open = false;
         self.info_open = false;
+        self.cancel_seek(window, cx);
         self.content_mode = ContentMode::Browsing;
         self.focus.focus(window, cx);
         cx.notify();
@@ -1473,12 +1515,18 @@ impl ReaderView {
         {
             return;
         }
+        if command == Escape && matches!(self.page_seek, PageSeek::Drag(_) | PageSeek::Keyboard(_))
+        {
+            self.cancel_seek(window, cx);
+            return;
+        }
         if cx.has_active_drag()
             && matches!(
                 command,
                 Sidebar
                     | Inspector
                     | Thumbnails
+                    | ExpandThumbnails
                     | Settings
                     | Browse
                     | ContinueReading
@@ -1597,6 +1645,7 @@ impl ReaderView {
                 cx.quit();
             }
             Close => {
+                self.bookmark_menu_open = false;
                 self.info_open = false;
                 self.zoom_open = false;
                 self.focus.focus(window, cx);
@@ -1640,9 +1689,12 @@ impl ReaderView {
                 self.dirty = true;
                 self.relayout(cx);
             }
-            Thumbnails => {
+            Thumbnails | ExpandThumbnails => {
                 self.reader.settings.preferences.sidebar = true;
                 self.reader.settings.preferences.sidebar_mode = SidebarMode::Thumbnails;
+                self.thumbnails_expanded = command == ExpandThumbnails;
+                self.reset_thumbnails();
+                self.focus.focus(window, cx);
                 self.dirty = true;
                 self.relayout(cx);
             }
@@ -1692,11 +1744,11 @@ impl ReaderView {
                 };
                 self.set_reading_mode(mode, window, cx);
             }
-            Direction => {
-                self.reader.settings.preferences.rtl = !self.reader.settings.preferences.rtl;
-                self.dirty = true;
-                cx.notify();
-            }
+            Direction => self.apply_preference(
+                preferences::Change::Direction(!self.reader.settings.preferences.rtl),
+                window,
+                cx,
+            ),
             Fullscreen => window.toggle_fullscreen(),
             Escape => {
                 if self.info_open || self.zoom_open {
@@ -1741,9 +1793,9 @@ impl ReaderView {
                     Last => self.reader.navigate(self.page_count().saturating_sub(1)),
                     Next => self.reader.next(),
                     Previous => self.reader.previous(),
-                    Left if self.reader.settings.preferences.rtl => self.reader.next(),
-                    Right if !self.reader.settings.preferences.rtl => self.reader.next(),
-                    _ => self.reader.previous(),
+                    Left => self.reader.navigate_direction(PageDirection::Left),
+                    Right => self.reader.navigate_direction(PageDirection::Right),
+                    _ => unreachable!(),
                 };
                 self.after_navigation(window, cx);
             }
@@ -1884,7 +1936,14 @@ impl ReaderView {
             }
         }
         let mut requests: Vec<_> = self.wanted.borrow().iter().copied().collect();
-        requests.sort_by_key(|(index, thumb)| (*thumb, index.abs_diff(self.reader.current)));
+        let preview = self.page_seek.index();
+        requests.sort_by_key(|(index, thumb)| {
+            (
+                *thumb,
+                *thumb && preview != Some(*index),
+                index.abs_diff(self.reader.current),
+            )
+        });
         for (index, thumb) in requests {
             if index >= book.pages.len() {
                 self.wanted.borrow_mut().remove(&(index, thumb));
@@ -1923,7 +1982,7 @@ impl ReaderView {
                 let bytes = book.read_page(index)?;
                 let source_bytes = bytes.len();
                 let decoded = if thumb {
-                    imaging::decode_thumbnail_frames(&bytes, 144, 144)?
+                    imaging::decode_thumbnail_frames(&bytes, 144, 204)?
                 } else {
                     imaging::decode_frames(&bytes, rotation, filters)?
                 };
@@ -2390,12 +2449,19 @@ impl ReaderView {
                             .small()
                             .outline()
                             .h(px(CONTROL_HEIGHT))
-                            .label(format!("{mode}  |  {percent}"))
-                            .child(Icon::new(IconName::ChevronDown).small())
                             .accessibility_label(language.format(
                                 Text::ZoomSummary,
                                 &[("mode", mode.into()), ("percent", percent.clone())],
                             ))
+                            .child(mode.test_text(mode))
+                            .child(
+                                div()
+                                    .px_1()
+                                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(percent.clone().test_text(percent)),
+                            )
+                            .child(Icon::new(IconName::ChevronDown).small())
                             .disabled(
                                 self.reader.book.is_none()
                                     || self.content_mode != ContentMode::Reading,
@@ -2557,12 +2623,14 @@ impl ReaderView {
 
     fn render_workspace(
         &mut self,
+        bookmark: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let width = f32::from(window.viewport_size().width);
         let prefs = &self.reader.settings.preferences;
-        let left_visible = prefs.sidebar;
+        let rail = prefs.sidebar && self.thumbnail_rail();
+        let width = f32::from(window.viewport_size().width) - if rail { RAIL_WIDTH } else { 0. };
+        let left_visible = prefs.sidebar && !rail;
         let right_visible = prefs.panel_layout.inspector_visible;
         let key = (width.round() as u32, left_visible, right_visible);
         // Retain the entity and the document/input entities. Only reset the layout slots
@@ -2624,7 +2692,7 @@ impl ReaderView {
                     .size(px(left))
                     .size_range(px(216.)..px(left_max))
                     .fixed()
-                    .child(self.render_sidebar(cx)),
+                    .child(self.render_sidebar(bookmark, cx)),
             );
         }
         group = group.child(resizable_panel().size_range(px(280.)..Pixels::MAX).child(
@@ -2651,7 +2719,17 @@ impl ReaderView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(group)
+            .flex()
+            .when(rail, |row| {
+                row.child(
+                    div()
+                        .w(px(RAIL_WIDTH))
+                        .h_full()
+                        .flex_none()
+                        .child(self.render_sidebar(bookmark, cx)),
+                )
+            })
+            .child(div().flex_1().min_w_0().h_full().child(group))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -2669,25 +2747,24 @@ impl ReaderView {
                                 }
                                 _ = owner.update(cx, |this, cx| {
                                     let sizes = this.panel_state.read(cx).sizes();
-                                    this.panel_drag_start =
-                                        if this.reader.settings.preferences.sidebar
-                                            && (event.position.x - this.viewer_bounds.left()).abs()
-                                                <= px(8.)
-                                        {
-                                            sizes.first().copied().map(|size| (true, size))
-                                        } else if this
-                                            .reader
-                                            .settings
-                                            .preferences
-                                            .panel_layout
-                                            .inspector_visible
-                                            && (event.position.x - this.viewer_bounds.right()).abs()
-                                                <= px(8.)
-                                        {
-                                            sizes.last().copied().map(|size| (false, size))
-                                        } else {
-                                            None
-                                        };
+                                    this.panel_drag_start = if left_visible
+                                        && (event.position.x - this.viewer_bounds.left()).abs()
+                                            <= px(8.)
+                                    {
+                                        sizes.first().copied().map(|size| (true, size))
+                                    } else if this
+                                        .reader
+                                        .settings
+                                        .preferences
+                                        .panel_layout
+                                        .inspector_visible
+                                        && (event.position.x - this.viewer_bounds.right()).abs()
+                                            <= px(8.)
+                                    {
+                                        sizes.last().copied().map(|size| (false, size))
+                                    } else {
+                                        None
+                                    };
                                 });
                             },
                         );
@@ -2701,287 +2778,46 @@ impl ReaderView {
             .into_any_element()
     }
 
-    fn render_chrome(&self, compact: bool, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let language = self.language();
-        let mut menus = div()
-            .flex()
-            .items_center()
-            .h(px(MENU_HEIGHT))
-            .gap_1()
-            .px_3()
-            .border_b_1()
-            .border_color(cx.theme().border);
-        for (group, label) in [
-            Text::File,
-            Text::View,
-            Text::Zoom,
-            Text::Navigate,
-            Text::Bookmarks,
-            Text::Tools,
-            Text::Help,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let view = cx.entity().downgrade();
-            menus = menus.child(
-                Button::new(("menu", group))
-                    .when_some(self.developer.reader_picker.as_ref(), |button, picker| {
-                        button
-                            .relative()
-                            .when(picker.active(), |button| button.block_mouse_except_scroll())
-                    })
-                    .children(self.developer.marker(
-                        format!("menu-{group}"),
-                        language.text(label),
-                        "crates/app/src/ui.rs::ReaderView::render_chrome",
-                    ))
-                    .small()
-                    .ghost()
-                    .label(language.text(label))
-                    .dropdown_menu(move |menu, _, cx| {
-                        if let Some(view) = view.upgrade() {
-                            view.read(cx).menu_items(group, menu)
-                        } else {
-                            menu
-                        }
-                    }),
-            );
-        }
-        let opened = self.reader.book.is_some() && self.content_mode == ContentMode::Reading;
-        let mut modes = div()
-            .id("reading-modes")
-            .test_support()
-            .role(gpui_kit::Role::TabList)
-            .aria_label(language.text(Text::ReadingMode))
-            .flex()
-            .flex_none()
-            .gap_1()
-            .p_1()
-            .rounded_md()
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().sidebar);
-        for (id, mode, text, icon, command) in [
-            (
-                "mode-single",
-                ReadingMode::Single,
-                Text::SinglePage,
-                IconName::FileText,
-                Command::Single,
-            ),
-            (
-                "mode-spread",
-                ReadingMode::Spread,
-                Text::TwoPages,
-                IconName::Columns2,
-                Command::SetSpread,
-            ),
-            (
-                "mode-continuous",
-                ReadingMode::Continuous,
-                Text::Continuous,
-                IconName::Rows3,
-                Command::SetContinuous,
-            ),
-        ] {
-            let selected = self.reader.settings.preferences.mode == mode;
-            modes = modes.child(
-                self.command_button(id, language.text(text), command, cx)
-                    .icon(icon)
-                    .when(!compact, |button| button.label(language.text(text)))
-                    .when(compact, |button| button.w(px(CONTROL_HEIGHT)))
-                    .role(gpui_kit::Role::Tab)
-                    .selected(selected)
-                    .toggled(selected)
-                    .tooltip(language.text(text))
-                    .disabled(!opened)
-                    .h(px(30.))
-                    .when(selected, |button| {
-                        button
-                            .bg(cx.theme().background)
-                            .text_color(cx.theme().primary)
-                            .shadow_xs()
-                    }),
-            );
-        }
-        let direction = direction_label(language, self.reader.settings.preferences.rtl);
-        let marked = self.reader.bookmark_index() == Some(self.reader.current);
-        let left_visible = self.reader.settings.preferences.sidebar;
-        let right_visible = self
-            .reader
-            .settings
-            .preferences
-            .panel_layout
-            .inspector_visible;
-        let border = cx.theme().border;
-        let separator = || div().w(px(1.)).h_6().flex_none().bg(border);
-        let toolbar = div()
-            .id("reader-toolbar")
-            .test_support()
-            .role(gpui_kit::Role::Group)
-            .flex()
-            .items_center()
-            .h(px(TOOLBAR_HEIGHT))
-            .flex_none()
-            .gap_3()
-            .px_4()
-            .when(compact, |bar| bar.gap_2().px_2())
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1()
-                    .child(self.icon_button(
-                        "open",
-                        language.text(Text::Open),
-                        IconName::FolderOpen,
-                        Command::OpenFile,
-                        cx,
-                    ))
-                    .child(
-                        self.icon_button(
-                            "sidebar-toggle",
-                            language.text(Text::Sidebar),
-                            IconName::PanelLeft,
-                            Command::Sidebar,
-                            cx,
-                        )
-                        .selected(left_visible)
-                        .toggled(left_visible)
-                        .when(left_visible, |button| {
-                            button
-                                .bg(cx.theme().primary.opacity(0.1))
-                                .text_color(cx.theme().primary)
-                        }),
-                    ),
-            )
-            .child(
-                self.icon_button(
-                    "browser-toggle",
-                    language.text(if self.content_mode == ContentMode::Reading {
-                        Text::BrowseFiles
-                    } else {
-                        Text::ContinueReading
-                    }),
-                    if self.content_mode == ContentMode::Reading {
-                        IconName::FolderOpen
-                    } else {
-                        IconName::FileText
-                    },
-                    if self.content_mode == ContentMode::Reading {
-                        Command::Browse
-                    } else {
-                        Command::ContinueReading
-                    },
-                    cx,
-                )
-                .disabled(self.content_mode == ContentMode::Browsing && self.reader.book.is_none()),
-            )
-            .child(separator())
-            .child(modes)
-            .child(separator())
-            .child(self.render_zoom_control(cx))
-            .child(
-                self.icon_button(
-                    "direction",
-                    language.text(Text::ReadingDirection),
-                    IconName::ArrowLeftRight,
-                    Command::Direction,
-                    cx,
-                )
-                .when(!compact, |button| {
-                    button.w_auto().px_3().child(direction.test_text(direction))
-                })
-                .disabled(self.reading_command_blocked(Command::Direction))
-                .tooltip(format!(
-                    "{}: {direction}",
-                    language.text(Text::ReadingDirection)
-                )),
-            )
-            .child(div().flex_1().min_w_0())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        self.icon_button(
-                            "bookmark",
-                            language.text(Text::Bookmark),
-                            IconName::Bookmark,
-                            Command::Bookmark,
-                            cx,
-                        )
-                        .selected(marked)
-                        .toggled(marked)
-                        .disabled(!opened)
-                        .when(marked, |button| {
-                            button
-                                .bg(cx.theme().primary.opacity(0.1))
-                                .text_color(cx.theme().primary)
-                        }),
-                    )
-                    .child(
-                        self.icon_button(
-                            "inspector-toggle",
-                            language.text(Text::ReadingTools),
-                            IconName::SlidersHorizontal,
-                            Command::Inspector,
-                            cx,
-                        )
-                        .selected(right_visible)
-                        .toggled(right_visible)
-                        .when(right_visible, |button| {
-                            button
-                                .bg(cx.theme().primary.opacity(0.1))
-                                .text_color(cx.theme().primary)
-                        }),
-                    )
-                    .child(self.icon_button(
-                        "fullscreen",
-                        language.text(Text::Fullscreen),
-                        IconName::Maximize,
-                        Command::Fullscreen,
-                        cx,
-                    ))
-                    .child(self.icon_button(
-                        "preferences",
-                        language.text(Text::Preferences),
-                        IconName::Ellipsis,
-                        Command::Settings,
-                        cx,
-                    ))
-                    .when(self.developer.enabled, |group| {
-                        group.child(self.icon_button(
-                            "developer-picker",
-                            language.text(
-                                if self.developer.state_text() == Text::DeveloperConnected {
-                                    Text::DeveloperSelect
-                                } else {
-                                    Text::DeveloperCopy
-                                },
-                            ),
-                            IconName::LocateFixed,
-                            Command::DeveloperSelect,
-                            cx,
-                        ))
-                    }),
-            );
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .child(menus)
-            .child(toolbar)
-            .into_any_element()
+    fn thumbnail_rail(&self) -> bool {
+        self.reader.book.is_some()
+            && self.reader.settings.preferences.sidebar_mode == SidebarMode::Thumbnails
+            && !self.thumbnails_expanded
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn reset_thumbnails(&self) {
+        let height = if self.thumbnail_rail() {
+            RAIL_ROW_HEIGHT
+        } else {
+            196.
+        };
+        self.thumbnails
+            .reset_with_uniform_height(self.page_count(), px(height));
+        self.reveal_thumbnails();
+    }
+
+    fn reveal_thumbnails(&self) {
+        let current = self.reader.current;
+        if self.thumbnails.bounds_for_item(current).is_none() {
+            // Include the preceding page for context when jumping to an unmeasured row.
+            self.thumbnails.scroll_to(ListOffset {
+                item_ix: if self.thumbnail_rail() {
+                    current.saturating_sub(1)
+                } else {
+                    current
+                },
+                offset_in_item: px(0.),
+            });
+        } else {
+            if self.thumbnail_rail()
+                && let Some(second) = self.reader.spread_partner()
+            {
+                self.thumbnails.scroll_to_reveal_item(second);
+            }
+            self.thumbnails.scroll_to_reveal_item(current);
+        }
+    }
+
+    fn render_sidebar_tabs(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let language = self.language();
         let mut tabs = div()
             .id("sidebar-tabs")
@@ -3004,6 +2840,11 @@ impl ReaderView {
             ),
             (SidebarMode::Recent, "最近開啟", language.text(Text::Recent)),
         ] {
+            let caption = if mode == SidebarMode::Recent {
+                language.text(Text::RecentTab)
+            } else {
+                label
+            };
             tabs = tabs.child(
                 Button::new(id)
                     .when(self.developer.reader_picker.is_some(), |button| {
@@ -3016,20 +2857,16 @@ impl ReaderView {
                             SidebarMode::Recent => "sidebar-recent",
                         },
                         label,
-                        "crates/app/src/ui.rs::ReaderView::render_sidebar",
+                        "crates/app/src/ui.rs::ReaderView::render_sidebar_tabs",
                     ))
                     .small()
                     .ghost()
-                    .label(if mode == SidebarMode::Recent {
-                        language.text(Text::RecentTab)
-                    } else {
-                        label
-                    })
+                    .child(caption.test_text(caption))
                     .accessibility_label(label)
                     .tooltip(label)
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(32.))
+                    .flex_auto()
+                    .px_1()
+                    .h(px(CONTROL_HEIGHT))
                     .role(gpui_kit::Role::Tab)
                     .selected(self.reader.settings.preferences.sidebar_mode == mode)
                     .toggled(self.reader.settings.preferences.sidebar_mode == mode)
@@ -3043,11 +2880,24 @@ impl ReaderView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         this.reader.settings.preferences.sidebar_mode = mode;
+                        if mode == SidebarMode::Thumbnails && this.reader.book.is_some() {
+                            this.thumbnails_expanded = true;
+                            this.reset_thumbnails();
+                        }
                         this.dirty = true;
                         cx.notify();
                     })),
             );
         }
+        tabs.into_any_element()
+    }
+
+    fn render_sidebar(
+        &self,
+        bookmark: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let language = self.language();
         let content = match self.reader.settings.preferences.sidebar_mode {
             SidebarMode::Thumbnails => {
                 if self.reader.book.is_none() {
@@ -3063,12 +2913,18 @@ impl ReaderView {
                         .min_h_0()
                         .child(
                             list(self.thumbnails.clone(), move |index, _, cx| {
-                                view.update(cx, |this, cx| this.thumbnail(index, cx))
+                                view.update(cx, |this, cx| this.thumbnail(index, bookmark, cx))
                                     .unwrap_or_else(|_| div().into_any_element())
                             })
                             .size_full(),
                         )
-                        .child(Scrollbar::vertical(&self.thumbnails).mode(ScrollbarMode::Always))
+                        .child(Scrollbar::vertical(&self.thumbnails).mode(
+                            if self.thumbnail_rail() {
+                                ScrollbarMode::Scrolling
+                            } else {
+                                ScrollbarMode::Always
+                            },
+                        ))
                         .into_any_element()
                 }
             }
@@ -3125,7 +2981,7 @@ impl ReaderView {
                 recent.into_any_element()
             }
         };
-        div()
+        let sidebar = div()
             .id("sidebar")
             .when(self.developer.reader_picker.is_some(), |region| {
                 region.relative().block_mouse_except_scroll()
@@ -3149,7 +3005,28 @@ impl ReaderView {
             .flex_none()
             .bg(cx.theme().sidebar)
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().border);
+        if self.thumbnail_rail() {
+            return sidebar
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .h(px(48.))
+                        .items_center()
+                        .justify_center()
+                        .child(self.icon_button(
+                            "expand-sidebar",
+                            language.text(Text::ExpandSidebar),
+                            IconName::PanelLeftOpen,
+                            Command::ExpandThumbnails,
+                            cx,
+                        )),
+                )
+                .child(content)
+                .into_any_element();
+        }
+        sidebar
             .child(
                 div()
                     .id("sidebar-heading")
@@ -3157,9 +3034,10 @@ impl ReaderView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap_1()
                     .h(px(48.))
-                    .px_4()
+                    .pl_3()
+                    .pr_1()
                     .flex_none()
                     .child(
                         div()
@@ -3186,9 +3064,18 @@ impl ReaderView {
                                     )),
                             )
                         },
-                    ),
+                    )
+                    .when(self.reader.book.is_some(), |heading| {
+                        heading.child(self.icon_button(
+                            "collapse-sidebar",
+                            language.text(Text::CollapseToThumbnails),
+                            IconName::PanelLeftClose,
+                            Command::Thumbnails,
+                            cx,
+                        ))
+                    }),
             )
-            .child(tabs)
+            .child(self.render_sidebar_tabs(cx))
             .child(content)
             .when_some(self.reader.book.as_ref(), |sidebar, book| {
                 sidebar.child(
@@ -3209,7 +3096,43 @@ impl ReaderView {
             .into_any_element()
     }
 
-    fn thumbnail(&self, index: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn thumbnail_picture(
+        &self,
+        index: usize,
+        width: f32,
+        height: f32,
+        placeholder: impl FnOnce() -> String,
+    ) -> gpui_kit::AnyElement {
+        self.visible_thumbnails.borrow_mut().insert(index);
+        self.wanted.borrow_mut().insert((index, true));
+        match self.thumbs.get(&index) {
+            Some(page) => img(page.tiles[0].image.clone())
+                .id("thumbnail-bitmap")
+                .w(px(width))
+                .h(px(height))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => div()
+                .w(px(width))
+                .h(px(height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(if self.errors.contains_key(&(index, true)) {
+                    self.language().text(Text::ReadFailed).to_owned()
+                } else {
+                    placeholder()
+                })
+                .into_any_element(),
+        }
+    }
+
+    fn thumbnail(
+        &self,
+        index: usize,
+        bookmark: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let language = self.language();
         let Some(book) = &self.reader.book else {
             return div().into_any_element();
@@ -3217,120 +3140,150 @@ impl ReaderView {
         let Some(page) = book.pages.get(index) else {
             return div().into_any_element();
         };
-        self.visible_thumbnails.borrow_mut().insert(index);
-        self.wanted.borrow_mut().insert((index, true));
-        let picture = match self.thumbs.get(&index) {
-            Some(page) => img(page.tiles[0].image.clone())
-                .id("thumbnail-bitmap")
-                .w(px(110.))
-                .h(px(156.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => div()
-                .w(px(110.))
-                .h(px(156.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(if self.errors.contains_key(&(index, true)) {
-                    language.text(Text::ReadFailed).to_owned()
-                } else {
-                    (index + 1).to_string()
-                })
-                .into_any_element(),
+        let rail = self.thumbnail_rail();
+        let (width, height) = if rail { (52., 78.) } else { (110., 156.) };
+        let picture = self.thumbnail_picture(index, width, height, || {
+            if rail {
+                String::new()
+            } else {
+                (index + 1).to_string()
+            }
+        });
+        let selected =
+            index == self.reader.current || (rail && self.reader.spread_partner() == Some(index));
+        let number = (index + 1).to_string();
+        let marked = rail && bookmark == Some(index);
+        let mut title = language.format(
+            Text::PageTitle,
+            &[("page", number.clone()), ("name", page.name.clone())],
+        );
+        if marked {
+            title.push_str(" · ");
+            title.push_str(language.text(Text::Bookmark));
+        }
+        let preview = div()
+            .id("thumbnail-container")
+            .test_support()
+            .w(px(width))
+            .h(px(height))
+            .flex_none()
+            .child(picture);
+        let caption = div()
+            .id(("thumbnail-page", index))
+            .test_support()
+            .aria_label(number.clone())
+            .text_size(px(13.))
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .when(selected, |label| label.text_color(cx.theme().primary));
+        let button = Button::new(SharedString::from(format!(
+            "thumb:{}:{}",
+            book.path.display(),
+            page.name
+        )))
+        .when(self.developer.reader_picker.is_some(), |button| {
+            button.relative().block_mouse_except_scroll()
+        })
+        .children(self.developer.marker(
+            format!("thumbnail-{index}"),
+            language.text(Text::Thumbnails),
+            "crates/app/src/ui.rs::ReaderView::thumbnail",
+        ))
+        .ghost()
+        .w_full()
+        .accessibility_label(title)
+        .selected(selected)
+        .toggled(selected)
+        .tooltip(page.name.clone())
+        .on_click(cx.listener(move |this, _, window, cx| this.navigate(index, window, cx)));
+        let edge = if selected {
+            cx.theme().primary
+        } else {
+            cx.theme().transparent
         };
-        let selected = index == self.reader.current;
-        div()
-            .p_2()
-            .child(
-                Button::new(SharedString::from(format!(
-                    "thumb:{}:{}",
-                    book.path.display(),
-                    page.name
-                )))
-                .when(self.developer.reader_picker.is_some(), |button| {
-                    button.relative().block_mouse_except_scroll()
-                })
-                .children(self.developer.marker(
-                    format!("thumbnail-{index}"),
-                    language.text(Text::Thumbnails),
-                    "crates/app/src/ui.rs::ReaderView::thumbnail",
-                ))
-                .ghost()
-                .w_full()
-                .h(px(180.))
-                .border_1()
-                .rounded_md()
-                .border_color(if selected {
-                    cx.theme().primary.opacity(0.25)
-                } else {
-                    cx.theme().transparent
-                })
-                .when(selected, |button| {
-                    button.bg(cx.theme().primary.opacity(0.1))
-                })
-                .selected(selected)
-                .toggled(selected)
-                .tooltip(page.name.clone())
+        if rail {
+            let caption = caption
+                .text_xs()
+                .relative()
+                .child(number)
+                .when(marked, |row| {
+                    row.child(
+                        div()
+                            .id("thumbnail-bookmark")
+                            .test_support()
+                            .absolute()
+                            .left_full()
+                            .ml(px(3.))
+                            .top_0()
+                            .bottom_0()
+                            .my_auto()
+                            .size(px(14.))
+                            .text_color(cx.theme().primary)
+                            .child(Icon::default().data(assets::RAIL_BOOKMARK).size_full()),
+                    )
+                });
+            return button
+                .h(px(RAIL_ROW_HEIGHT))
+                .p_0()
+                .rounded_none()
+                .border_l_2()
+                .border_color(edge)
+                .when(selected, |button| button.bg(cx.theme().muted))
                 .child(
                     div()
                         .flex()
+                        .flex_col()
                         .items_center()
-                        .gap_2()
-                        .w_full()
-                        .min_w_0()
-                        .border_l_2()
-                        .border_color(if selected {
-                            cx.theme().primary
-                        } else {
-                            gpui_kit::hsla(0., 0., 0., 0.)
-                        })
-                        .pl_1()
-                        .child(
-                            div()
-                                .id("thumbnail-container")
-                                .test_support()
-                                .w(px(110.))
-                                .h(px(156.))
-                                .flex_none()
-                                .child(picture),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .id(("thumbnail-page", index))
-                                        .test_support()
-                                        .aria_label((index + 1).to_string())
-                                        .text_size(px(13.))
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .when(selected, |label| {
-                                            label.text_color(cx.theme().primary)
-                                        })
-                                        .child(language.format(
-                                            Text::PageLabel,
-                                            &[("page", (index + 1).to_string())],
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .id(("thumbnail-name", index))
-                                        .test_support()
-                                        .aria_label(page.name.clone())
-                                        .w_full()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(page.name.clone()),
-                                ),
-                        ),
+                        .gap_1()
+                        .child(preview.m_1())
+                        .child(caption),
                 )
-                .on_click(cx.listener(move |this, _, window, cx| this.navigate(index, window, cx))),
+                .into_any_element();
+        }
+        div()
+            .p_2()
+            .child(
+                button
+                    .h(px(180.))
+                    .border_1()
+                    .rounded_md()
+                    .border_color(edge.opacity(0.25))
+                    .when(selected, |button| {
+                        button.bg(cx.theme().primary.opacity(0.1))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .w_full()
+                            .min_w_0()
+                            .border_l_2()
+                            .border_color(edge)
+                            .pl_1()
+                            .child(preview)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(caption.child(
+                                        language.format(Text::PageLabel, &[("page", number)]),
+                                    ))
+                                    .child(
+                                        div()
+                                            .id(("thumbnail-name", index))
+                                            .test_support()
+                                            .aria_label(page.name.clone())
+                                            .w_full()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(page.name.clone()),
+                                    ),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -3465,8 +3418,8 @@ impl ReaderView {
         let language = self.language();
         let mut tabs = div()
             .flex()
-            .gap_4()
-            .px_4()
+            .gap_1()
+            .px_2()
             .border_b_1()
             .border_color(cx.theme().border)
             .flex_none()
@@ -3488,11 +3441,11 @@ impl ReaderView {
                 Button::new(id)
                     .small()
                     .ghost()
-                    .label(language.text(text))
+                    .child(language.text(text).test_text(language.text(text)))
+                    .accessibility_label(language.text(text))
                     .tooltip(language.text(text))
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(40.))
+                    .flex_auto()
+                    .h(px(CONTROL_HEIGHT))
                     .px_1()
                     .rounded_none()
                     .border_b_2()
@@ -3607,6 +3560,8 @@ impl ReaderView {
         match result {
             Ok(backup) => {
                 self.reader.settings = AppSettings::default();
+                self.thumbnails_expanded = false;
+                self.reset_thumbnails();
                 self.panel_layout_key = (0, false, false);
                 self.update_language(window, cx);
                 self.save_error = None;
@@ -3622,6 +3577,46 @@ impl ReaderView {
             }
             Err(error) => self.set_error(error, cx),
         }
+    }
+
+    fn page_edge_hint(&self, side: PageDirection, cx: &App) -> impl IntoElement {
+        let (id, icon) = match side {
+            PageDirection::Left => ("page-edge-left", IconName::ChevronLeft),
+            PageDirection::Right => ("page-edge-right", IconName::ChevronRight),
+        };
+        // Both panels can leave just 288 px for the canvas. Keep the whole hint clickable.
+        let inset = (self.viewer_size.width * PAGE_EDGE_FRACTION - px(32.)).clamp(px(0.), px(12.));
+        div()
+            .group(id)
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(gpui_kit::relative(PAGE_EDGE_FRACTION))
+            .flex()
+            .items_center()
+            .when(side == PageDirection::Left, |zone| zone.left_0().pl(inset))
+            .when(side == PageDirection::Right, |zone| {
+                zone.right_0().pr(inset).justify_end()
+            })
+            .cursor_pointer()
+            .child(
+                div()
+                    .id(id)
+                    .test_support()
+                    .invisible()
+                    .group_hover(id, |style| style.visible())
+                    .flex_none()
+                    .size(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().sidebar)
+                    .text_color(cx.theme().foreground)
+                    .child(Icon::new(icon).size(px(19.))),
+            )
     }
 
     fn render_viewer(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -3752,6 +3747,22 @@ impl ReaderView {
                         .track_scroll(&self.paged_scroll)
                         .child(pages),
                 )
+                .when(
+                    !self.main_menu_open
+                        && !self.bookmark_menu_open
+                        && !self.zoom_open
+                        && !self.info_open
+                        && !self.developer.busy()
+                        && !matches!(self.page_seek, PageSeek::Drag(_) | PageSeek::Keyboard(_)),
+                    |canvas| {
+                        canvas.children(
+                            [PageDirection::Left, PageDirection::Right]
+                                .into_iter()
+                                .filter(|side| self.reader.can_turn(*side))
+                                .map(|side| self.page_edge_hint(side, cx)),
+                        )
+                    },
+                )
                 // Scrollbar overlays must not increase the measured content size.
                 .child(
                     div()
@@ -3802,9 +3813,9 @@ impl ReaderView {
                         && this.reader.settings.preferences.mode != ReadingMode::Continuous
                         && width > 0.
                     {
-                        if x < width * 0.12 {
+                        if x < width * PAGE_EDGE_FRACTION {
                             this.perform(Command::Left, window, cx);
-                        } else if x > width * 0.88 {
+                        } else if x > width * (1. - PAGE_EDGE_FRACTION) {
                             this.perform(Command::Right, window, cx);
                         }
                     }
@@ -3867,90 +3878,167 @@ impl ReaderView {
             .into_any_element()
     }
 
-    fn render_page_information(&self) -> gpui_kit::AnyElement {
+    fn render_page_information(&self, cx: &App) -> gpui_kit::AnyElement {
         let language = self.language();
-        let current = self.reader.current;
-        let name = self
-            .reader
-            .current_name()
-            .unwrap_or(language.text(Text::NoBook));
         let unavailable = language.text(Text::NotAvailable);
-        let dimensions = self
-            .pages
-            .get(&current)
-            .map(|page| format!("{}×{}", page.width, page.height))
-            .unwrap_or_else(|| unavailable.to_owned());
-        let bytes = self
-            .pages
-            .get(&current)
-            .map(|page| format!("{:.1} KiB", page.source_bytes as f64 / 1024.))
-            .unwrap_or_else(|| unavailable.to_owned());
-        div()
+        let mut panel = div()
             .id("info-panel")
             .test_support()
             .role(gpui_kit::Role::Group)
             .aria_label(language.text(Text::PageInformation))
-            .w_80()
+            .w(px(352.))
             .flex()
             .flex_col()
-            .gap_3()
-            .child(language.text(Text::PageInformation))
-            .child(
+            .text_size(px(13.));
+        let Some(book) = &self.reader.book else {
+            return panel.into_any_element();
+        };
+        for index in self.reader.visible_indices() {
+            let label = language.format(Text::PageLabel, &[("page", (index + 1).to_string())]);
+            let name = book.pages[index].name.clone();
+            let (dimensions, bytes) = match self.pages.get(&index) {
+                Some(page) => (
+                    format!("{}×{}", page.width, page.height),
+                    format!("{:.1} KiB", page.source_bytes as f64 / 1024.),
+                ),
+                None => (unavailable.to_owned(), unavailable.to_owned()),
+            };
+            panel = panel.child(
                 div()
-                    .id("info-name")
+                    .id(("info-page", index))
                     .test_support()
-                    .aria_label(name.to_owned())
-                    .w_full()
-                    .overflow_x_scroll()
-                    .child(name.to_owned()),
-            )
-            .child(
-                div()
+                    .role(gpui_kit::Role::Group)
+                    .aria_label(label.clone())
                     .flex()
-                    .justify_between()
+                    .items_center()
+                    .min_h(px(44.))
                     .gap_2()
-                    .child(language.text(Text::Dimensions))
+                    .whitespace_nowrap()
+                    .when(index != self.reader.current, |row| {
+                        row.border_t_1().border_color(cx.theme().border)
+                    })
+                    .child(
+                        div()
+                            .min_w(px(60.))
+                            .flex_none()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .id("info-name")
+                            .test_support()
+                            .aria_label(name.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_x_scroll()
+                            .child(name.clone())
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(name.clone())
+                                    .build(window, cx)
+                            }),
+                    )
                     .child(
                         div()
                             .id("info-dimensions")
                             .test_support()
                             .aria_label(dimensions.clone())
+                            .aria_description(language.text(Text::Dimensions))
+                            .min_w(px(94.))
+                            .flex_none()
+                            .text_color(cx.theme().muted_foreground)
                             .child(dimensions),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .child(language.text(Text::FileSize))
+                    )
                     .child(
                         div()
                             .id("info-size")
                             .test_support()
                             .aria_label(bytes.clone())
+                            .aria_description(language.text(Text::FileSize))
+                            .min_w(px(76.))
+                            .flex_none()
+                            .text_right()
+                            .text_color(cx.theme().muted_foreground)
                             .child(bytes),
                     ),
-            )
-            .into_any_element()
+            );
+        }
+        panel.into_any_element()
+    }
+
+    fn page_button(&self, side: PageDirection, opened: bool, cx: &mut Context<Self>) -> Button {
+        let (id, text, command) = if self.reader.is_forward(side) {
+            ("next", Text::NextPage, Command::Next)
+        } else {
+            ("previous", Text::PreviousPage, Command::Previous)
+        };
+        let label = self.language().text(text);
+        self.command_button(id, label, command, cx)
+            .disabled(!opened || !self.reader.can_turn(side))
+            .h(px(CONTROL_HEIGHT))
+            .px_2()
+            .when(side == PageDirection::Left, |button| {
+                button.child(Icon::new(IconName::ChevronLeft).size_4())
+            })
+            .child(label.test_text(label))
+            .when(side == PageDirection::Right, |button| {
+                button.child(Icon::new(IconName::ChevronRight).size_4())
+            })
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let language = self.language();
         let count = self.page_count();
         let opened = count > 0 && self.content_mode == ContentMode::Reading;
-        let percent = if count > 0 {
-            ((self.reader.current + 1) as f64 / count as f64 * 100.).round() as u32
+        let partner = self.reader.spread_partner().filter(|_| opened);
+        let page_label = if partner.is_some() {
+            Text::SpreadStart
         } else {
-            0
+            Text::PageNumber
         };
-        let progress = if count > 0 {
-            language.format(Text::ReadProgress, &[("percent", percent.to_string())])
+        let total = format!("/ {count}");
+        let page_position = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(partner.is_some(), |row| row.gap_1())
+            .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
+                this.focus.focus(window, cx);
+            }))
+            .child(
+                Input::new(&self.page_input)
+                    .id("page-input")
+                    .aria_label(language.text(page_label))
+                    .small()
+                    .w_12()
+                    .disabled(!opened),
+            )
+            .when_some(partner, |row, second| {
+                let editing = self.page_input.read(cx).value().as_ref()
+                    != (self.reader.current + 1).to_string();
+                let end = format!("–{}", second + 1);
+                // Keep the total and the adjacent navigation controls in place while typing.
+                row.child(
+                    div()
+                        .id("spread-end")
+                        .test_support()
+                        .when(editing, |end| end.invisible())
+                        .child(end.clone().test_text(end)),
+                )
+            })
+            .child(total.clone().test_text(total));
+        let (progress, progress_label) = if count > 0 {
+            let percent = ((self.reader.current + 1) as f64 / count as f64 * 100.).round() as u32;
+            (
+                format!("{percent}%"),
+                language.format(Text::ReadProgress, &[("percent", percent.to_string())]),
+            )
         } else {
-            "—".to_owned()
+            ("—".to_owned(), "—".to_owned())
         };
         let owner = cx.entity().downgrade();
         let info = Popover::new("info-popover")
+            .anchor(gpui_kit::Anchor::BottomRight)
             .open(self.info_open && opened)
             .on_open_change(cx.listener(|this, open: &bool, _, cx| {
                 this.info_open = *open
@@ -3985,7 +4073,7 @@ impl ReaderView {
             .content(move |_, _, cx| {
                 owner.upgrade().map_or_else(
                     || div().into_any_element(),
-                    |view| view.read(cx).render_page_information(),
+                    |view| view.read(cx).render_page_information(cx),
                 )
             });
         let status_message = if self
@@ -3995,6 +4083,11 @@ impl ReaderView {
             .is_some_and(developer::Picker::active)
         {
             language.text(Text::DeveloperPickHint).to_owned()
+        } else if opened
+            && self.message_translation.0 == Text::BookOpened
+            && let Some(book) = &self.reader.book
+        {
+            book.title.clone()
         } else {
             self.message.clone()
         };
@@ -4038,49 +4131,18 @@ impl ReaderView {
                             .flex_none()
                             .items_center()
                             .gap_2()
-                            .child(
-                                self.icon_button(
-                                    "previous",
-                                    language.text(Text::PreviousPage),
-                                    IconName::ChevronLeft,
-                                    Command::Previous,
-                                    cx,
-                                )
-                                .disabled(!opened || self.reader.current == 0),
-                            )
-                            .child(
-                                Input::new(&self.page_input)
-                                    .id("page-input")
-                                    .aria_label(language.text(Text::PageNumber))
-                                    .small()
-                                    .w_12()
-                                    .disabled(!opened),
-                            )
-                            .child(format!("/ {count}"))
-                            .child(
-                                self.icon_button(
-                                    "next",
-                                    language.text(Text::NextPage),
-                                    IconName::ChevronRight,
-                                    Command::Next,
-                                    cx,
-                                )
-                                .disabled(!opened || self.reader.current + 1 >= count),
-                            )
-                            .child(
-                                div().w(px(145.)).px_1().child(
-                                    Slider::new(&self.page_slider)
-                                        .disabled(!opened)
-                                        .accessibility_label(language.text(Text::PagePosition)),
-                                ),
-                            )
+                            .child(self.page_button(PageDirection::Left, opened, cx))
+                            .child(page_position)
+                            .child(self.page_button(PageDirection::Right, opened, cx))
+                            .child(self.render_page_seek(opened, cx))
                             .child(
                                 div()
                                     .id("reading-progress")
                                     .test_support()
-                                    .aria_label(progress.clone())
+                                    .aria_label(progress_label)
+                                    .min_w(px(34.))
                                     .text_xs()
-                                    .child(progress),
+                                    .child(progress.clone().test_text(progress)),
                             ),
                     )
                     .child(div().flex().flex_1().min_w_0().justify_end().child(info)),
@@ -4107,7 +4169,8 @@ impl Render for ReaderView {
         let language = self.language();
         self.sync_zoom_input(false, window, cx);
         self.visible_thumbnails.borrow_mut().clear();
-        let workspace = self.render_workspace(window, cx);
+        let bookmark = self.reader.bookmark_index();
+        let workspace = self.render_workspace(bookmark, window, cx);
         let drop_view = cx.entity().downgrade();
         div()
             .id("reader-window")
@@ -4147,7 +4210,7 @@ impl Render for ReaderView {
                     self.developer_context(false),
                 )
             }))
-            .child(self.render_chrome(window.viewport_size().width < px(1200.), cx))
+            .child(self.render_chrome(window.viewport_size().width, bookmark, cx))
             .child(self.render_release_notice(cx))
             .child(workspace)
             .child(self.render_status(cx))
@@ -4234,32 +4297,45 @@ fn save_snapshot(
 
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    sync_reader_theme(cx.window_appearance(), cx);
+    bind_commands(cx);
+}
+
+fn sync_reader_theme(appearance: gpui_kit::WindowAppearance, cx: &mut App) {
+    #[cfg(target_os = "windows")]
+    let family = cx.theme().font_family.clone();
+    Theme::change(appearance, None, cx);
     Theme::update(cx, |theme| {
-        let accent = gpui_kit::rgb(0x376bc5).into();
-        theme.primary = accent;
-        theme.ring = accent;
-        theme.slider_bar = accent;
-        theme.slider_thumb = accent;
-        if !theme.is_dark() {
-            theme.background = gpui_kit::rgb(0xffffff).into();
-            theme.foreground = gpui_kit::rgb(0x344054).into();
-            theme.muted_foreground = gpui_kit::rgb(0x667085).into();
-            theme.sidebar = gpui_kit::rgb(0xfbfcfe).into();
-            theme.border = gpui_kit::rgb(0xe1e5eb).into();
-        }
+        let dark = theme.is_dark();
+        let color = |light, night| gpui_kit::rgb(if dark { night } else { light }).into();
+        theme.background = color(0xffffff, 0x141416);
+        theme.foreground = color(0x1b222d, 0xf4f4f5);
+        theme.sidebar = color(0xffffff, 0x202023);
+        theme.muted = color(0xf6f8fb, 0x303035);
+        theme.muted_foreground = color(0x596576, 0xb7b7be);
+        theme.border = color(0xdfe4eb, 0x414146);
+        theme.input = color(0x788493, 0x85858e);
+        theme.primary = color(0x283442, 0xe4e4e7);
+        theme.primary_foreground = theme.background;
+        theme.primary_hover = color(0x1b222d, 0xffffff);
+        theme.primary_active = theme.primary_hover;
+        theme.accent = theme.muted;
+        theme.accent_foreground = theme.foreground;
+        theme.ring = color(0x718096, 0xacb9cc);
+        theme.slider_bar = theme.primary;
+        theme.slider_thumb = theme.primary;
         #[cfg(target_os = "windows")]
         {
-            // Use the installed Windows UI family. CJK uses the native fallback.
-            theme.font_family = "Segoe UI".into();
+            theme.font_family = family;
         }
     });
-    bind_commands(cx);
 }
 
 fn bind_commands(cx: &mut App) {
     use Command::*;
-    let navigation = "Reader && !Input && !PopoverContent && !PopupMenu && !Dialog && !FilesTree";
-    let outside_browser_toolbar = "Reader && !Input && !PopoverContent && !PopupMenu && !Dialog && !FilesTree && !BrowserToolbar";
+    let navigation =
+        "Reader && !Input && !PopoverContent && !PopupMenu && !Dialog && !FilesTree && !PageSeek";
+    let outside_browser_toolbar = "Reader && !Input && !PopoverContent && !PopupMenu && !Dialog && !FilesTree && !BrowserToolbar && !PageSeek";
     let reader = "Reader";
     for (key, command) in [
         ("space", Next),

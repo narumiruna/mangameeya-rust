@@ -22,6 +22,10 @@ fn assert_language_choices(window: &Window, selected: Language) {
 
 fn assert_controls(window: &Window, language: Language) {
     assert_eq!(
+        window.find("main-menu").label(),
+        Some(language.text(Text::MainMenu))
+    );
+    assert_eq!(
         window.find("preferences").label(),
         Some(language.text(Text::Preferences))
     );
@@ -130,15 +134,11 @@ fn preference_clicks_translate_controls_status_and_both_menus_immediately(cx: &m
                 window.find("path-input").placeholder(),
                 Some(language.text(Text::FolderPath))
             );
-            let opened = language.format(
-                Text::BookOpened,
-                &[("title", "localized".into()), ("count", "3".into())],
-            );
-            assert_eq!(window.find("status-message").label(), Some(opened.as_str()));
+            assert_eq!(window.find("status-message").label(), Some("localized"));
             assert_native_menus(cx, language);
 
             // The reader menus are accessible even without a native menu bar.
-            window.click(("menu", 2usize), cx);
+            reader_menu::open_menu_section(window, language.text(Text::Zoom), cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -146,7 +146,7 @@ fn preference_clicks_translate_controls_status_and_both_menus_immediately(cx: &m
             window.render_frame(cx);
             assert!(
                 window
-                    .within("popup-menu")
+                    .within("submenu")
                     .find_by_label(language.text(Text::FitWindow))
                     .visible()
             );
@@ -213,6 +213,46 @@ fn native_open_dialog_prompts_follow_the_selected_language(cx: &mut TestAppConte
         assert!(view.reader.book.is_none());
         assert!(view.reader.settings.recent.is_empty());
     });
+}
+
+#[gpui_kit::test]
+fn reading_title_yields_to_actions_and_errors_and_updates_on_replacement(cx: &mut TestAppContext) {
+    let fixture = fixture_with_settings(cx, AppSettings::default());
+    let title = "沿海線 {count}";
+    fixture.sender.send(vec![book(&fixture, title, 3)]).unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(window.find("status-message").label(), Some(title));
+        window.click("bookmark", cx);
+        let saved = Language::English.format(Text::BookmarkSet, &[("page", "1".into())]);
+        assert_eq!(window.find("status-message").label(), Some(saved.as_str()));
+    })
+    .unwrap();
+    fixture
+        .sender
+        .send(vec![fixture.directory.path().join("missing.cbz")])
+        .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert!(
+            window
+                .find("status-message")
+                .label()
+                .unwrap()
+                .contains("missing.cbz")
+        );
+        assert_eq!(window.find("page-input").value(), Some("1"));
+    })
+    .unwrap();
+    fixture
+        .sender
+        .send(vec![book(&fixture, "別冊", 1)])
+        .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert_eq!(window.find("status-message").label(), Some("別冊"));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

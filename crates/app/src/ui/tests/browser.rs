@@ -149,7 +149,7 @@ fn shell_bounds(window: &Window) -> Vec<Option<Bounds<Pixels>>> {
     .into_iter()
     .map(|id| window.try_find(id).map(|node| node.bounds()))
     .collect();
-    bounds.extend((0..7usize).map(|index| Some(window.find(("menu", index)).bounds())));
+    bounds.push(Some(window.find("main-menu").bounds()));
     bounds
 }
 
@@ -1224,7 +1224,10 @@ fn grid_book_round_trip_with_policy(
             )
         );
         let top = view.browser.grid.logical_scroll_top();
-        assert_eq!(top.item_ix, before.5.item_ix);
+        // Opening the first book replaces the wide empty panel with the thumbnail rail.
+        // The same image and pixel offset must stay at the top, even if more columns fit.
+        let anchor = before.6.iter().position(|path| path == &target).unwrap();
+        assert_eq!(top.item_ix, anchor / view.browser.columns);
         assert_eq!(top.offset_in_item, before.5.offset_in_item);
         assert_eq!(ordered_paths(view), before.6);
         assert_eq!(

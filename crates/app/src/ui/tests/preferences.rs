@@ -520,6 +520,7 @@ fn preferences_close_shortcuts_preserve_book_and_reopen_with_a_new_handle(cx: &m
 #[gpui_kit::test]
 fn preferences_lifecycle_keeps_reader_geometry_and_panel_layout(cx: &mut TestAppContext) {
     let mut settings = AppSettings::default();
+    settings.preferences.panel_layout.inspector_visible = true;
     settings.preferences.panel_layout.sidebar_width = 277;
     settings.preferences.panel_layout.inspector_width = 311;
     let fixture = fixture_with_settings(cx, settings);
