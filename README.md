@@ -103,7 +103,7 @@ With focus in the Files tree, `↑`/`↓` and `Home`/`End` move between visible 
 
 ### File browser
 
-Press `Backspace` while reading to replace only the central canvas with a black cover grid. The toolbar, side panels, and status bar stay in place. Select a file, then press `Enter` or double-click it to read. Folders open in the browser; **File → Read this folder** reads the central folder's images. `Escape` closes a popup first, then returns to the current book before it exits fullscreen. Search inputs keep their normal text-editing keys.
+Press `Backspace` while reading to replace only the central canvas with a black cover grid. The toolbar and side panels stay in place. The status bar stays visible in the file browser. Select a file, then press `Enter` or double-click it to read. Folders open in the browser; **File → Read this folder** reads the central folder's images. `Escape` closes a popup first, then returns to the current book before it exits fullscreen. Search inputs keep their normal text-editing keys.
 
 The browser keeps the query, sort, selection, and scroll position when you return from reading. Reading retains the page, zoom, filters, and scroll position. Browsing pauses the slideshow and disables reading controls. The **Browser** tools tab controls cover size, file names, and metadata. These browser preferences are not saved between launches.
 
@@ -127,7 +127,7 @@ The reader has one always-visible toolbar. Open **Main menu** at the top left fo
 
 The **Single page / Two pages / Continuous** buttons select a mode directly. Selecting the current mode again does not change it.
 Mode changes keep the current fit mode or custom zoom. `S` and `C` keep their existing toggle behavior.
-Fullscreen uses the existing commands and shortcuts. It does not add a focus mode or theme switch.
+Press `F11` to read in fullscreen. The toolbar stays visible and the side panels retain their current state. Move the pointer to the bottom edge, tap it, or move keyboard focus to a bottom control to show the bar over the comic. The pages do not move. The bar stays visible while you edit a page number, drag the slider, or view page information. An error also shows the bar. Press `Esc`, click the comic, or turn the page to hide it. The error is still there when you show the bar again. Exit fullscreen to restore the fixed bottom bar.
 The GPUI Kit interface follows the system’s light or dark appearance. It uses ActiveTheme, neutral accents, and Lucide icons.
 
 You can hide each panel independently. Drag the edge of the full sidebar or right panel to resize it. The reader restores both panels’ visibility and preferred widths at startup.
