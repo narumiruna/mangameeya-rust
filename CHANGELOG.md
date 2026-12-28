@@ -1,3 +1,11 @@
+## 0.12.0
+
+### Minor Changes
+
+- In fullscreen, move the pointer to the bottom edge to show the reading controls without moving the page. The toolbar stays visible and the side panels keep their current state.
+
+- Give comics more room with a compact thumbnail strip and a single toolbar. Expand the strip for files and recent books, or use the main menu for all commands. Reading tools start hidden unless you saved them as visible. The bottom bar shows the book title and the page range of a spread. Click once to select the page number. Editing it hides the second number. Press Enter to jump or leave the field to cancel. A line connects the two selected thumbnails. A bookmark icon marks the saved page number. When a bookmark exists, the toolbar button opens a menu instead of replacing it. Turn the page to restore the title after a confirmation. Page information lists both pages of a spread. The zoom button emphasizes the mode, and the slider shows just the percentage. The page buttons and progress slider now follow the reading direction. Hover over either edge to see if you can turn a page there. Preview pages on the slider without losing your place. Release to jump or press Escape to cancel.
+
 ## 0.11.0
 
 ### Minor Changes
