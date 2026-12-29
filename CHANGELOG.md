@@ -1,3 +1,13 @@
+## 0.13.0
+
+### Minor Changes
+
+- Browse the Files sidebar with clickable folder paths, distinguish similar filenames, and see which file will open before reading.
+
+### Patch Changes
+
+- The toolbar now shows only icons for Single page, Two pages, and Continuous at every window width. Hover over an icon to see the mode name.
+
 ## 0.12.0
 
 ### Minor Changes
