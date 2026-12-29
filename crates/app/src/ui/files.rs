@@ -229,10 +229,12 @@ impl ReaderView {
                         view.files_rebuild(cx);
                         let changed = old_location.as_deref() != view.files_ui.model.location();
                         let navigated = was_navigation && view.files_ui.model.error().is_none();
-                        // A folder request can predate the draft. Only the editor's
-                        // own submission can commit its value and move focus away.
-                        let keep_draft = view.files_ui.path_submission != Some(request.token)
-                            && view.path_input.focus_handle(cx).is_focused(window);
+                        // Only a successful path submission commits manual navigation.
+                        // An older folder request must not close a newer editor.
+                        let submitted = view.files_ui.path_submission == Some(request.token);
+                        view.files_ui.manually_navigated |= submitted && navigated;
+                        let keep_draft =
+                            !submitted && view.path_input.focus_handle(cx).is_focused(window);
                         if keep_draft {
                             view.files_ui.editing_path = true;
                         }
@@ -309,6 +311,14 @@ impl ReaderView {
         self.files_schedule(window, cx);
     }
 
+    fn files_submit_path(&mut self, target: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files_ui.path_submission.is_none() && self.files_ui.model.location().is_none() {
+            self.files_ui.interrupted_root = self.files_ui.last_navigation.clone();
+        }
+        self.files_browse(target, false, window, cx);
+        self.files_ui.path_submission = self.files_ui.model.navigation_token();
+    }
+
     fn files_cancel_path_submission(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(token) = self.files_ui.path_submission.take() else {
             return;
@@ -322,7 +332,6 @@ impl ReaderView {
             && self.files_ui.model.location().is_none()
             && self.files_ui.model.pending_navigation().is_none()
         {
-            self.files_ui.manually_navigated = false;
             self.files_browse(root, false, window, cx);
         }
     }
@@ -346,11 +355,7 @@ impl ReaderView {
                     .filter(|path| display_path(path) == value.as_ref())
                     .map(Path::to_path_buf)
                     .unwrap_or_else(|| PathBuf::from(value.as_ref()));
-                if !self.files_ui.manually_navigated && self.files_ui.model.location().is_none() {
-                    self.files_ui.interrupted_root = self.files_ui.last_navigation.clone();
-                }
-                self.files_browse(target, true, window, cx);
-                self.files_ui.path_submission = self.files_ui.model.navigation_token();
+                self.files_submit_path(target, window, cx);
             }
             InputEvent::Change => self.files_cancel_path_submission(window, cx),
             InputEvent::Blur
@@ -374,7 +379,8 @@ impl ReaderView {
         cx: &mut Context<Self>,
     ) {
         self.files_ui.source = Some(source.clone());
-        if external && !self.files_ui.manually_navigated {
+        if external && !self.files_ui.manually_navigated && self.files_ui.path_submission.is_none()
+        {
             // Establish a useful initial root without enumerating the whole home-to-book chain.
             let parent = source
                 .parent()
@@ -930,11 +936,10 @@ impl ReaderView {
                                 if locate {
                                     view.files_locate(true, window, cx);
                                 } else if let Some(path) = &target {
-                                    view.files_browse(path.clone(), true, window, cx);
-                                    // Retry resubmits the same draft unless it has since changed.
                                     if view.files_ui.path_submission.is_some() {
-                                        view.files_ui.path_submission =
-                                            view.files_ui.model.navigation_token();
+                                        view.files_submit_path(path.clone(), window, cx);
+                                    } else {
+                                        view.files_browse(path.clone(), true, window, cx);
                                     }
                                 }
                             })),

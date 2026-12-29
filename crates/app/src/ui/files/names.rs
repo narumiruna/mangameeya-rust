@@ -24,7 +24,7 @@ pub(super) fn compact(
         .unwrap_or(name.len());
 
     // A volume can differ from one sibling and an edition from the other.
-    let mut start = stem;
+    let mut earliest = (stem, stem);
     let mut latest = (0, 0);
     for sibling in [rows[..index].last(), rows.get(index + 1)]
         .into_iter()
@@ -37,9 +37,9 @@ pub(super) fn compact(
             continue;
         }
         if let Some(span) = difference(&name, stem, &other.name) {
-            start = start.min(span.0);
-            // Keep the extent of the later mismatch, not the earlier sibling's
-            // possibly much longer span. Tuple ordering compares the start first.
+            // Keep each mismatch intact: its end can be the character
+            // after a distinguishing space, not just the next grapheme.
+            earliest = earliest.min(span);
             latest = latest.max(span);
         }
     }
@@ -52,6 +52,7 @@ pub(super) fn compact(
             name[name.len() - tail..].concat()
         )
     };
+    let (start, early_end) = earliest;
     let (latest_start, end) = latest;
     if start < end {
         // Keep the whole number and its markers, not just the changed digit.
@@ -114,8 +115,14 @@ pub(super) fn compact(
 
         // A long shared subtitle can separate a volume and an edition.
         // Elide it instead of reverting to two identical ends.
-        let first_end = expand_right(start + 1);
         let last_start = expand_left(second);
+        let first_end = if early_end < last_start {
+            expand_right(early_end).min(last_start)
+        } else {
+            // Overlapping intervals: the earlier neighbor differs again
+            // beyond the second anchor. Keep its first marker for the split.
+            expand_right(start + 1)
+        };
         let first = name[from..first_end].concat();
         if first_end < last_start {
             let whole = expand_right(end);
@@ -399,6 +406,24 @@ mod tests {
             for budget in 14..=26 {
                 let [a, b] = [0, 1].map(|i| compact(pair, i, budget as f32, width));
                 assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_and_a_later_volume_each_survive_the_shared_subtitle() {
+        for gap in [" ", "  ", "　"] {
+            let rows = [(gap, 1), (gap, 2), ("", 2), ("", 3)].map(|(space, n)| {
+                row(&format!("Night{space}Train - The Voyage Across the Sea and the Last Night of Summer 0{n}.cbz"))
+            });
+            for budget in 14..=26 {
+                let names = [0, 1, 2, 3].map(|i| compact(&rows, i, budget as f32, width));
+                assert!(
+                    names[1].contains(&format!("t{gap}T")) && names[2].contains("tT"),
+                    "{names:?}"
+                );
+                assert!(names[1].ends_with("02.cbz") && names[2].ends_with("02.cbz"));
+                assert!(names.windows(2).all(|pair| pair[0] != pair[1]));
             }
         }
     }

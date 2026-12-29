@@ -696,6 +696,13 @@ fn escape_cancels_only_navigation_submitted_by_the_path_editor(cx: &mut TestAppC
         assert_eq!(view.files_ui.model.location(), Some(initial.as_path()));
         assert!(view.files_ui.model.pending_navigation().is_none());
     });
+    let external = book(&fixture, "external", 1).canonicalize().unwrap();
+    fixture.sender.send(vec![external.join("1.png")]).unwrap();
+    pump(&fixture, cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(view.files_ui.model.location(), Some(external.as_path()));
+        assert!(!view.files_ui.manually_navigated);
+    });
 }
 
 #[gpui_kit::test]
@@ -758,6 +765,7 @@ fn initial_directory_completion_keeps_the_path_draft_and_its_focus(cx: &mut Test
     pump(&fixture, cx);
     fixture.view.read_with(cx, |view, _| {
         assert_eq!(view.files_ui.model.location(), Some(target.as_path()));
+        assert!(view.files_ui.manually_navigated);
         assert!(view.reader.book.is_none());
     });
 }
