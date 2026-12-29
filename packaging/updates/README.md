@@ -18,7 +18,7 @@ GPUI/update gate and production signing prerequisites remain open.
 - [`sparkle/`](sparkle/README.md): explicit session COMMIT, disarm/cleanup,
   bundle/version/architecture policy and native checks.
 - [`../../.github/workflows/updater-sdk.yml`](../../.github/workflows/updater-sdk.yml):
-  separate source-safety and native SDK jobs. The workflow uses Python 3.13,
+  separate source-safety, signed feed and native SDK checks. The workflow uses Python 3.13,
   Windows x64, macOS arm64 and macOS x86_64. It does not use signing secrets,
   publish releases, or change the existing package workflow.
 
@@ -46,11 +46,32 @@ version. Preparation alone is not a native build or install test.
 
 ## Portable checks
 
+The [release fixtures](../../tests/updates/appcast/test_appcast.py) use `uv` with
+Python 3.13 and the script's pinned test dependency. Both native build helpers
+also run this script. The first run can download the Python dependencies.
+The release test itself connects only to `127.0.0.1` on a temporary HTTPS port.
+It uses a temporary certificate, client-local trust and a fresh Ed25519 key.
+It does not change the system certificate store or use a release credential.
+
 ```sh
+uv run --no-project --python 3.13 tests/updates/appcast/test_appcast.py -v
 uv run --no-project python -m unittest discover -s tests/updates -p 'test_prepare_sdk.py' -v
 uv run --no-project python -m unittest discover -s tests/updates/winsparkle -p 'test_*.py' -v
 uv run --no-project python -m unittest discover -s tests/updates/sparkle -p 'test_*.py' -v
 ```
+
+The fixture simulates the GitHub Releases `latest/download` redirect, a
+version-specific redirect and the final asset. It checks one Windows EXE name,
+two architecture-specific macOS ZIP names, and the two manual DMG names.
+All five files contain inert data. An offline check permits only missing appcasts
+after the five package contents match. The existing release uploader still
+does **not** perform this check or publish XML.
+
+The SDK helpers pass the fetched XML, inert payload and public key to the native
+tests. Python makes the HTTPS requests; the SDKs parse and verify the bytes.
+This does not exercise SDK network transport, installation or restart.
+See [the verification matrix](../../docs/verification.md#confirmed-auto-update-preflight)
+for the remaining checks.
 
 For native build commands and exact runtime coverage, use each SDK's README.
 Native runners require prepared provenance, exact patched-file hashes and a new

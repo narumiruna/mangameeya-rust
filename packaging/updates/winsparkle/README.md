@@ -146,6 +146,11 @@ Omit `--archive` to use the pinned public source URL. The shared prepare tool ve
 isolated private Git repository with `--whitespace=error`, and records provenance.
 The build runner checks all patched-file hashes before building.
 
+The runner invokes the [isolated HTTPS fixture](../README.md#portable-checks)
+with `uv`. Only the native test executable embeds a Windows 10 compatibility
+manifest so that `VerifyVersionInfoW` can evaluate the Windows 10 minimum.
+This is not evidence of a compatible application manifest.
+
 The runner locates Visual Studio with `vswhere`, captures only compiler-related
 VsDevCmd variables, and uses these MSBuild operations:
 
@@ -192,6 +197,13 @@ against the actual altered SDK source and released static dependencies. It tests
 13. Every notification callback can call a cross-thread configuration setter.
 14. Hidden real controls retain the active/ready offer and reject stale token events.
     Ready data is injected from an inert verified digest, not a live HTTPS success.
+15. Windows x64 XML parsing and version comparison for a 1.0.1 offer. The
+    SDK rejects the ARM64 enclosure, verifies the downloaded fixture's Ed25519
+    signature and SHA-256 of `abc`, rejects a changed signature and shows the
+    UTF-8 notes as literal text. Python, not WinINet, fetches these bytes.
+    This does not authenticate the Windows XML.
+16. Simulated WinINet DNS failure, HTTP 404 and a full-disk sink exception. The
+    download path must discard the failed operation and close its handles.
 
 For source checks only, on either Windows or Linux:
 

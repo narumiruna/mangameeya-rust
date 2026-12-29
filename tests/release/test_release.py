@@ -1,6 +1,7 @@
 """Release checks that do not write to GitHub or change the source checkout."""
 
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ ASSET_NAMES = (
 
 # Both commands are replaced on PATH. Unknown commands fail, never run real tools.
 MOCK_COMMAND = r'''
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -76,7 +78,8 @@ elif command == "gh" and args[:2] == ["release", "upload"]:
         if limit is not None and len(state["uploaded"]) >= limit:
             fail("Simulated interrupted upload")
         assets.append({"name": path.name, "id": len(assets) + 100,
-                       "size": path.stat().st_size, "state": "uploaded"})
+                       "size": path.stat().st_size, "state": "uploaded",
+                       "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()})
         state["uploaded"].append(path.name)
         state_path.write_text(json.dumps(state))
 else:
@@ -289,6 +292,26 @@ class UploadReleaseTests(unittest.TestCase):
                        if call["args"][:2] == ["release", "upload"]
                        for arg in call["args"][3:]]
         self.assertCountEqual(retry_names, set(ASSET_NAMES) - completed_names)
+
+    def test_package_retry_is_not_proof_of_appcast_readiness(self):
+        # Publishing the same name after a rebuild does not prove the same bytes.
+        state = self.read_state()
+        state["fail_after"] = 1
+        self.write_state(state)
+        self.assertNotEqual(self.run_upload().returncode, 0)
+        state = self.read_state()
+        original, = state["release"]["assets"]
+        state.pop("fail_after")
+        self.write_state(state)
+        rebuilt = self.assets / original["name"]
+        rebuilt.write_bytes(b"x" * original["size"])
+        for target in ("windows-x64", "macos-arm64", "macos-x86_64"):
+            (self.assets / f"appcast-{target}.xml").write_bytes(b"unverified")
+        self.assert_succeeded(self.run_upload())
+        remote = self.read_state()["release"]["assets"]
+        self.assertCountEqual([asset["name"] for asset in remote], ASSET_NAMES)
+        self.assertEqual(remote[0], original)
+        self.assertNotEqual(original["digest"], "sha256:" + hashlib.sha256(rebuilt.read_bytes()).hexdigest())
 
     def test_api_failure_stops_before_upload(self):
         state = self.read_state()

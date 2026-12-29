@@ -140,6 +140,8 @@ uv run --no-project python packaging/updates/sparkle/build_sdk.py \
 
 Use `--arch x86_64` and a separate output directory on the Intel runner. The helper
 uses `xcodebuild build` and `xcodebuild test`, not release scripts or `make release`.
+Before XCTest, the helper invokes the [isolated HTTPS fixture](../README.md#portable-checks)
+with `uv`. The test runner receives the fixture directory, not a signing key.
 It checks xcresult counters and every expected test method before reporting success;
 an empty selection, skipped test or incomplete result cannot pass.
 It sets `MACOSX_DEPLOYMENT_TARGET=12.0`, one exact architecture, and Xcode ad-hoc
@@ -152,7 +154,7 @@ diff against the untouched pin, and update the input/output hash manifest. Revie
 every changed path and hunk. Do not change SDK pins to make a patch apply to a
 different source tree.
 
-## Current evidence
+## Original patch evidence
 
 Host: Windows Python 3.13.9 with uv 0.9.5; WSL2 x86_64 with GCC 15.2.0 and Git
 2.53.0. The patch SHA-256 is recorded in `patch-inputs.json`.
@@ -174,5 +176,5 @@ whitespace in patch context/removal lines. Applying the patch still uses
 `--whitespace=error` for added SDK source lines.
 
 No Xcode build, native XCTest, authenticated XPC session, Sparkle A/B runtime
-update, or GPUI test ran here. No signing command, production-key access, or
-publication ran here.
+update, or GPUI test ran on that host. See the [current verification matrix](../../../docs/verification.md#confirmed-auto-update-preflight)
+for the separate macOS fixture checks and their limits.

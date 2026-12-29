@@ -152,6 +152,11 @@ def build(source, output, architecture):
               "-derivedDataPath", output / "derived"]
     run([*common, "-configuration", "Release", "-destination", "generic/platform=macOS", *settings, "build"],
         output / "build.log", environment, timeout=1200)
+    fixture = output / "release-fixture"
+    run(["uv", "run", "--no-project", "--python", "3.13", ROOT / "tests/updates/appcast/test_appcast.py",
+         "--sdk-input", f"macos-{architecture}", fixture], output / "fixture.log", environment)
+    # Xcode forwards TEST_RUNNER_* to XCTest without the prefix.
+    environment["TEST_RUNNER_MM_RELEASE_FIXTURE"] = str(fixture)
     run([*common, "-configuration", "Debug", "-destination", f"platform=macOS,arch={architecture}",
          "-parallel-testing-enabled", "NO", "-resultBundlePath", output / "hardening.xcresult",
          "-only-testing:Sparkle Unit Tests/SUHardenedInstallerTest", *settings, "test"],
