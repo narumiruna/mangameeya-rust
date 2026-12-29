@@ -167,6 +167,16 @@ enum OpenSource {
     Sidebar,
 }
 
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            extensions
+                .iter()
+                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+        })
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum InspectorTab {
     #[default]
@@ -1131,14 +1141,6 @@ impl ReaderView {
             cx,
         );
         let task = cx.background_spawn(async move {
-            let explicit_image = book::IMAGE_EXTENSIONS.contains(
-                &path
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .as_str(),
-            ) && path.is_file();
             let book = Book::open(&path, recursive)?;
             // Keep the entry's own name even when it is a symbolic link. Listing
             // canonicalizes its parent but retains this native child identity.
@@ -1148,6 +1150,12 @@ impl ReaderView {
                 .and_then(|parent| path.file_name().map(|name| parent.join(name)))
                 .unwrap_or_else(|| book.path.clone());
             let folder_book = book.path.is_dir();
+            // In Files, a file that opened its parent folder is an explicit image,
+            // even when the selected link has a different extension.
+            let explicit_image = match source {
+                OpenSource::Sidebar => folder_book,
+                _ => has_extension(&path, book::IMAGE_EXTENSIONS),
+            } && path.is_file();
             let mut source_entry = std::path::absolute(&path).map_err(|error| error.to_string())?;
             if source_entry
                 .components()

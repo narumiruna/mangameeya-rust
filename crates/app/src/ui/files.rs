@@ -543,7 +543,9 @@ impl ReaderView {
             !tree.is_loading(path)
                 && tree.node_error(path).is_none()
                 && tree.children(path).any(|node| {
-                    node.entry.kind == EntryKind::Image
+                    // Folder traversal uses the entry name; opening a file resolves links.
+                    (node.entry.kind == EntryKind::Image
+                        && !has_extension(&node.entry.path, book::ARCHIVE_EXTENSIONS))
                         || (self.reader.settings.preferences.recursive_folder
                             && node.entry.is_directory
                             && !node.cycle)
@@ -629,7 +631,7 @@ impl ReaderView {
                 Text::FilesSelect
             }));
         };
-        let action = if entry.kind == EntryKind::Image {
+        let action = if has_extension(&entry.path, book::IMAGE_EXTENSIONS) {
             Text::FilesStartAt
         } else {
             Text::FilesReadFile
@@ -1273,10 +1275,14 @@ impl ReaderView {
                 },
             ));
         }
-        let icon = match entry.kind {
-            EntryKind::Folder => IconName::Folder,
-            EntryKind::Archive => IconName::FileArchive,
-            EntryKind::Image => IconName::FileImage,
+        let icon = if entry.is_directory {
+            IconName::Folder
+        } else if has_extension(&entry.path, book::IMAGE_EXTENSIONS) {
+            IconName::FileImage
+        } else if has_extension(&entry.path, book::ARCHIVE_EXTENSIONS) {
+            IconName::FileArchive
+        } else {
+            IconName::FileText
         };
         // Reserve the disclosure slot, icon, spacing and borders before shaping the label.
         let mut available = width - indent - SCROLLBAR_GUTTER - 58.;

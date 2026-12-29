@@ -96,6 +96,7 @@ The **File** tab shares a compact header with the other tabs and the collapse bu
 - Click an arrow to expand or collapse a folder. Guides connect items across open branches. Click a folder name to browse it. The tree highlights the current folder.
 - Click a file once to select it (check mark). The outline shows keyboard focus. Double-click a file or press `Enter` on the focused row to open it.
 - The bottom button acts on the **selected file**, not the focused row. **Read 02.zip** opens the archive. **Start at 03.png** opens its folder at that image. The button requires a visible selection. Filtering out the file or collapsing its branch disables it.
+  - For a symbolic link, the button shows the link name. The target file determines whether to open an archive or start at an image.
 - To read the current folder’s images, choose **More → Read images in this folder** when available. This follows **Include subfolders** and never combines archives.
 
 Click an ancestor in the breadcrumb path, or use **⋯** for omitted folders. Choose **Edit folder path** to type a path (including Windows drive or UNC paths). Press `Enter` to go or `Escape` to cancel. If the path is invalid, correct it and retry without losing your place.

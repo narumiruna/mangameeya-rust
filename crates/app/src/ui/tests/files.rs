@@ -253,6 +253,58 @@ fn selection_requires_explicit_read_and_double_click_opens_native_archive(cx: &m
     assert_eq!(std::fs::read(zip).unwrap(), bytes);
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn alias_actions_use_the_target_type_but_keep_the_selected_name(cx: &mut TestAppContext) {
+    use std::os::unix::fs::symlink;
+
+    let fixture = files_fixture(cx);
+    let aliases = book(&fixture, "aliases", 0).canonicalize().unwrap();
+    let pages = book(&fixture, "pages", 3).canonicalize().unwrap();
+    let volume = archive(&fixture, &pages, "volume.cbz");
+    let preview = aliases.join("preview.png");
+    let cover = aliases.join("cover.cbz");
+    symlink(&volume, &preview).unwrap();
+    symlink(pages.join("3.png"), &cover).unwrap();
+    fixture.view.update(cx, |view, _| {
+        view.reader.settings.preferences.remember_position = true;
+        view.reader.settings.positions.insert(volume.clone(), 1);
+        view.reader.settings.positions.insert(pages.clone(), 0);
+    });
+    browse(&fixture, &aliases, cx);
+    for (alias, label, target, page) in [
+        (&preview, "Read preview.png", &volume, 1),
+        (&cover, "Start at cover.cbz", &pages, 2),
+    ] {
+        click(&fixture, entry_id(alias), cx);
+        cx.update_window(fixture.window, |_, window, _| {
+            assert_eq!(window.find("files-read-selected").label(), Some(label));
+            assert!(window.try_find("files-more").is_none());
+        })
+        .unwrap();
+        click(&fixture, "files-read-selected", cx);
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(view.files_ui.model.selected(), Some(alias.as_path()));
+            assert_eq!(view.files_ui.source.as_ref(), Some(alias));
+            assert_eq!(&view.reader.book.as_ref().unwrap().path, target);
+            assert_eq!(view.reader.current, page);
+            assert!(view.sidebar_folder_origin.is_none());
+        });
+    }
+
+    // Folder traversal recognizes an image by the local entry name, even
+    // when a valid image is stored without an extension.
+    let folder = book(&fixture, "image-links", 0).canonicalize().unwrap();
+    let original = pages.join("raw");
+    std::fs::copy(pages.join("1.png"), &original).unwrap();
+    symlink(&original, folder.join("page.png")).unwrap();
+    browse(&fixture, &folder, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert!(window.try_find("files-more").is_some());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn check_and_named_button_follow_selection_but_enter_reads_the_focused_row(
     cx: &mut TestAppContext,
