@@ -233,19 +233,14 @@ impl ReaderView {
                         view.files_rebuild(cx);
                         let changed = old_location.as_deref() != view.files_ui.model.location();
                         let navigated = was_navigation && view.files_ui.model.error().is_none();
-                        // The initial load can finish while the user types in the
-                        // fallback editor. Install the tree, not its path over the draft.
-                        let initial_draft = old_location.is_none()
-                            && !view.files_ui.manually_navigated
+                        // A folder request can predate the draft. Only the editor's
+                        // own submission can commit its value and move focus away.
+                        let keep_draft = view.files_ui.path_submission != Some(request.token)
                             && view.path_input.focus_handle(cx).is_focused(window);
-                        if initial_draft {
+                        if keep_draft {
                             view.files_ui.editing_path = true;
                         }
-                        view.files_sync_inputs(
-                            (changed || navigated) && !initial_draft,
-                            window,
-                            cx,
-                        );
+                        view.files_sync_inputs((changed || navigated) && !keep_draft, window, cx);
                         if navigated {
                             view.files_reveal_focus();
                         }
@@ -916,6 +911,11 @@ impl ReaderView {
                                     view.files_locate(true, window, cx);
                                 } else if let Some(path) = &target {
                                     view.files_browse(path.clone(), true, window, cx);
+                                    // Retry resubmits the same draft unless it has since changed.
+                                    if view.files_ui.path_submission.is_some() {
+                                        view.files_ui.path_submission =
+                                            view.files_ui.model.navigation_token();
+                                    }
                                 }
                             })),
                     ),

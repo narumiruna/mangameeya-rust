@@ -732,6 +732,48 @@ fn initial_directory_completion_keeps_the_path_draft_and_its_focus(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn earlier_folder_navigation_keeps_a_new_path_draft(cx: &mut TestAppContext) {
+    let fixture = files_fixture(cx);
+    let initial = book(&fixture, "initial", 1).canonicalize().unwrap();
+    let folder = book(&fixture, "folder", 1).canonicalize().unwrap();
+    let target = book(&fixture, "typed", 1).canonicalize().unwrap();
+    browse(&fixture, &initial, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.files_browse(folder.clone(), true, window, cx);
+        });
+        window.render_frame(cx);
+        window.click("files-edit-path", cx);
+        window.input(&target.to_string_lossy(), cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.location(),
+            Some(folder.as_path())
+        );
+        let input = window
+            .try_find("path-input")
+            .expect("old navigation must not close a new draft");
+        assert_eq!(input.value(), Some(target.to_string_lossy().as_ref()));
+        assert_eq!(input.focused(), Some(true));
+        window.press("enter", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.location(),
+            Some(target.as_path())
+        );
+        assert!(window.try_find("path-input").is_none());
+        assert!(fixture.view.read(cx).files_ui.focus.is_focused(window));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn breadcrumbs_reach_hidden_ancestors_and_discard_unsubmitted_edits(cx: &mut TestAppContext) {
     let fixture = files_fixture(cx);
     let root = book(&fixture, "深い階層", 1).canonicalize().unwrap();

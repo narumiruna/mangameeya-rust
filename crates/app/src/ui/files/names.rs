@@ -36,20 +36,12 @@ pub(super) fn compact(
         if sibling.path.parent() != row.path.parent() || other.is_directory != entry.is_directory {
             continue;
         }
-        let parts = other.name.graphemes(true);
-        let same = |(a, b): &(&str, &str)| a == b;
-        let letters = name.iter().copied();
-        let front = letters.clone().zip(parts.clone()).take_while(same).count();
-        if front == 0 || front >= stem {
-            continue;
+        if let Some(span) = difference(&name, stem, &other.name) {
+            start = start.min(span.0);
+            // Keep the extent of the later mismatch, not the earlier sibling's
+            // possibly much longer span. Tuple ordering compares the start first.
+            latest = latest.max(span);
         }
-        let back = letters.rev().zip(parts.rev()).take_while(same).count();
-        // A one-digit insertion can shift every subsequent grapheme.
-        // Use each sibling's first difference, not a same-position match count.
-        start = start.min(front);
-        // Retain the extent of the later mismatch, not the earlier sibling's
-        // possibly much longer span. Tuple ordering compares the start first.
-        latest = latest.max((front, (name.len() - back).clamp(front + 1, stem)));
     }
 
     let balanced = |n: usize| {
@@ -163,8 +155,49 @@ pub(super) fn compact(
     longest(name.len(), fits, balanced)
 }
 
+fn difference(name: &[&str], stem: usize, other: &str) -> Option<(usize, usize)> {
+    let letters = name.iter().copied();
+    let parts = other.graphemes(true);
+    let same = |(a, b): &(&str, &str)| a == b;
+    let front = letters.clone().zip(parts.clone()).take_while(same).count();
+    if front >= stem {
+        return None;
+    }
+    let back = letters
+        .rev()
+        .zip(parts.clone().rev())
+        .take_while(same)
+        .count();
+    let mut end = name.len() - back;
+
+    // Natural ordering skips whitespace. Align the remaining graphemes too,
+    // so a space before a volume cannot hide a later edition difference.
+    let left = name
+        .iter()
+        .copied()
+        .enumerate()
+        .skip(front)
+        .filter(|(_, g)| !g.trim().is_empty());
+    let right = parts.skip(front).filter(|g| !g.trim().is_empty());
+    let mismatch = left.zip(right).find(|((_, a), b)| a != b);
+    let start = match mismatch {
+        Some(((i, _), _)) if i < end => i,
+        // An insertion can make the common suffix overlap the prefix (1 vs 10).
+        Some(_) => front,
+        None => {
+            // If only spacing differs, keep a character on both sides of the gap.
+            end = name[front..stem]
+                .iter()
+                .position(|g| !g.trim().is_empty())
+                .map_or(stem, |i| front + i + 1);
+            name[..front].iter().rposition(|g| !g.trim().is_empty())?
+        }
+    };
+    (start > 0 && start < stem).then(|| (start, end.clamp(start + 1, stem)))
+}
+
 fn marker(part: &str, markers: &[&str]) -> bool {
-    part == " " || part.starts_with(char::is_numeric) || markers.contains(&part)
+    part.trim().is_empty() || part.starts_with(char::is_numeric) || markers.contains(&part)
 }
 
 // Text shaping is expensive. Probe only logarithmically many lengths per visible row.
@@ -286,6 +319,49 @@ mod tests {
                         .iter()
                         .all(|s| s.ends_with(".cbz") && width(s) <= budget)
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn different_spacing_does_not_mask_the_edition() {
+        for space in [" ", "  ", "　"] {
+            let rows = [(1, space, "A"), (2, space, "A"), (2, "", "B"), (3, "", "B")].map(
+                |(volume, gap, edition)| {
+                    row(&format!(
+                        "Midnight Vol{gap}0{volume} - The Voyage Across the Sea [{edition}].cbz"
+                    ))
+                },
+            );
+            assert!(rows.windows(2).all(|pair| {
+                natord::compare_ignore_case(
+                    &pair[0].entry.as_ref().unwrap().name,
+                    &pair[1].entry.as_ref().unwrap().name,
+                )
+                .is_lt()
+            }));
+            for budget in [18., 14.] {
+                let labels = [0, 1, 2, 3].map(|i| compact(&rows, i, budget, width));
+                assert!(
+                    labels[1].contains("[A]") && labels[2].contains("[B]"),
+                    "{labels:?}"
+                );
+                assert!(labels.windows(2).all(|pair| pair[0] != pair[1]));
+            }
+        }
+    }
+
+    #[test]
+    fn spacing_alone_keeps_context_on_both_sides() {
+        let rows = ["  ", " ", ""].map(|gap| {
+            row(&format!(
+                "Midnight Vol{gap}02 - The Voyage Across the Sea.cbz"
+            ))
+        });
+        for pair in rows.windows(2) {
+            for budget in 14..=26 {
+                let [a, b] = [0, 1].map(|i| compact(pair, i, budget as f32, width));
+                assert_ne!(a, b);
             }
         }
     }
