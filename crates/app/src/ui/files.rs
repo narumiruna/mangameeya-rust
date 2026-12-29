@@ -219,7 +219,19 @@ impl ReaderView {
                         view.files_rebuild(cx);
                         let changed = old_location.as_deref() != view.files_ui.model.location();
                         let navigated = was_navigation && view.files_ui.model.error().is_none();
-                        view.files_sync_inputs(changed || navigated, window, cx);
+                        // The initial load can finish while the user types in the
+                        // fallback editor. Install the tree, not its path over the draft.
+                        let initial_draft = old_location.is_none()
+                            && !view.files_ui.manually_navigated
+                            && view.path_input.focus_handle(cx).is_focused(window);
+                        if initial_draft {
+                            view.files_ui.editing_path = true;
+                        }
+                        view.files_sync_inputs(
+                            (changed || navigated) && !initial_draft,
+                            window,
+                            cx,
+                        );
                         if navigated {
                             view.files_reveal_focus();
                         }
@@ -301,6 +313,7 @@ impl ReaderView {
     ) {
         match event {
             InputEvent::PressEnter { .. } => {
+                self.files_ui.editing_path = true;
                 let value = input.read(cx).value();
                 // Unedited display text must not replace a lossless native path.
                 let target = self

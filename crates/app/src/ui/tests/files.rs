@@ -645,6 +645,46 @@ fn history_restores_query_selection_and_exact_scroll_anchor(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn initial_directory_completion_keeps_the_path_draft_and_its_focus(cx: &mut TestAppContext) {
+    let fixture = files_fixture(cx);
+    pump(&fixture, cx);
+    let initial = book(&fixture, "initial", 1).canonicalize().unwrap();
+    let target = book(&fixture, "typed", 1).canonicalize().unwrap();
+    let draft = target.to_string_lossy();
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.files_ui.model = FileTree::new();
+            view.path_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            view.files_browse(initial.clone(), false, window, cx);
+        });
+        window.render_frame(cx);
+        window.click("path-input", cx);
+        window.input(&draft, cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.location(),
+            Some(initial.as_path())
+        );
+        let input = window
+            .try_find("path-input")
+            .expect("the draft must remain editable");
+        assert_eq!(input.value(), Some(draft.as_ref()));
+        assert_eq!(input.focused(), Some(true));
+        window.press("enter", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(view.files_ui.model.location(), Some(target.as_path()));
+        assert!(view.reader.book.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn breadcrumbs_reach_hidden_ancestors_and_discard_unsubmitted_edits(cx: &mut TestAppContext) {
     let fixture = files_fixture(cx);
     let root = book(&fixture, "深い階層", 1).canonicalize().unwrap();

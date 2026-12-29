@@ -43,11 +43,17 @@ pub(super) fn compact(
         if front == 0 || front >= stem {
             continue;
         }
-        let back = letters.rev().zip(parts.rev()).take_while(same).count();
+        let back = letters
+            .clone()
+            .rev()
+            .zip(parts.clone().rev())
+            .take_while(same)
+            .count();
         // Leave a boundary for insertions (e.g. volume 1 vs 10). Ignore
         // unrelated names where the changed part outweighs the shared text.
         let last = (name.len() - back).clamp(front + 1, stem);
-        if front + back >= last - front {
+        if front + back >= last - front || letters.zip(parts).filter(same).count() * 2 >= name.len()
+        {
             start = start.min(front);
             end = end.max(last);
         }
@@ -55,14 +61,24 @@ pub(super) fn compact(
 
     if start < end {
         // Keep the whole number and its markers, not just the changed digit.
-        let mut from = start;
-        let mut to = end;
-        while from > 0 && marker(name[from - 1], &["第", "["]) {
-            from -= 1;
-        }
-        while to < stem && marker(name[to], &["卷", "巻", "集", "版", "]"]) {
-            to += 1;
-        }
+        let expand_left = |mut i: usize| {
+            while i > 0 && marker(name[i - 1], &["第", "["]) {
+                i -= 1;
+            }
+            i
+        };
+        let expand_right = |mut i: usize| {
+            while i < stem && marker(name[i], &["卷", "巻", "集", "版", "]"]) {
+                i += 1;
+            }
+            i
+        };
+        let from = expand_left(start);
+        let to = expand_right(end);
+        let with_prefix = |left: usize, tail: &str| {
+            (left > 0 && fits(&format!("…{tail}")))
+                .then(|| longest(left, fits, |n| format!("{}…{tail}", name[..n].concat())))
+        };
 
         // Drop a long common suffix before sacrificing the distinction itself.
         let extension = name[stem..].concat();
@@ -76,8 +92,29 @@ pub(super) fn compact(
             }
             let part = name[left..right].concat();
             let tail = format!("{}{suffix}{extension}", part.trim());
-            if left > 0 && fits(&format!("…{tail}")) {
-                return longest(left, fits, |n| format!("{}…{tail}", name[..n].concat()));
+            if let Some(label) = with_prefix(left, &tail) {
+                return label;
+            }
+        }
+
+        // A long shared subtitle can separate a volume and an edition.
+        // Elide it instead of reverting to two identical ends.
+        let first_end = expand_right(start + 1);
+        let last_start = expand_left(end - 1);
+        let first = name[from..first_end].concat();
+        if first_end < last_start {
+            let last = name[last_start..to].concat();
+            let suffix = if to < stem { "…" } else { "" };
+            let tail = format!("{}…{}{suffix}{extension}", first.trim(), last.trim());
+            if let Some(label) = with_prefix(from, &tail) {
+                return label;
+            }
+        }
+        for (left, part) in [(from, first.trim()), (start, name[start])] {
+            if !part.is_empty()
+                && let Some(label) = with_prefix(left, &format!("{part}…{extension}"))
+            {
+                return label;
             }
         }
     }
@@ -161,6 +198,19 @@ mod tests {
         assert!(compact(&rows, 0, 14., width).contains("[初版]"));
         assert!(compact(&rows, 2, 10., width).contains("第04卷"));
         assert!(compact(&rows, 2, 7., width).contains('4'));
+    }
+
+    #[test]
+    fn separated_differences_survive_a_long_subtitle() {
+        let rows = [("01", "A"), ("02", "B")].map(|(volume, edition)| {
+            row(&format!("The Midnight Express {volume} - The Voyage Across the Sea [{edition}] [Digital Deluxe Edition].cbz"))
+        });
+        for (i, (volume, edition)) in [("01", "[A]"), ("02", "[B]")].into_iter().enumerate() {
+            let label = compact(&rows, i, 26., width);
+            assert!(label.contains(volume) && label.contains(edition), "{label}");
+            assert!(compact(&rows, i, 8., width).contains(volume));
+            assert!(label.ends_with(".cbz") && width(&label) <= 26.);
+        }
     }
 
     #[test]
