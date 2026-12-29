@@ -127,6 +127,15 @@ fn preference_clicks_translate_controls_status_and_both_menus_immediately(cx: &m
             });
             assert_controls(window, language);
             assert_eq!(
+                window.find("files-edit-path").label(),
+                Some(language.text(Text::FilesEditPath))
+            );
+            assert_eq!(
+                window.find("files-ancestors").label(),
+                Some(language.text(Text::BrowserAncestors))
+            );
+            window.click("files-edit-path", cx);
+            assert_eq!(
                 window.find("path-input").label(),
                 Some(language.text(Text::FolderPath))
             );
@@ -134,6 +143,7 @@ fn preference_clicks_translate_controls_status_and_both_menus_immediately(cx: &m
                 window.find("path-input").placeholder(),
                 Some(language.text(Text::FolderPath))
             );
+            window.press("escape", cx);
             assert_eq!(window.find("status-message").label(), Some("localized"));
             assert_native_menus(cx, language);
 

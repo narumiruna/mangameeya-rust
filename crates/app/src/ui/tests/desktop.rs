@@ -1902,6 +1902,7 @@ fn desktop_text_inputs_isolate_reading_keys_and_playback_interval_clamps_on_ente
             if id == "path-input" {
                 window.click("expand-sidebar", cx);
                 window.click("檔案", cx);
+                window.click("files-current-folder", cx);
             }
             if id == "interval-input" {
                 window.click("inspector-playback", cx);

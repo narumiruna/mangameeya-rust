@@ -911,15 +911,8 @@ fn file_browser_history_fullscreen_and_slideshow_commands_work(cx: &mut TestAppC
     cx.update_window(fixture.window, |_, window, cx| {
         window.click("expand-sidebar", cx);
         window.click("檔案", cx);
-        window.click("path-input", cx);
-        window.press(
-            if cfg!(target_os = "macos") {
-                "cmd-a"
-            } else {
-                "ctrl-a"
-            },
-            cx,
-        );
+        window.click("files-edit-path", cx);
+        assert_eq!(window.find("path-input").focused(), Some(true));
         window.input(&folder.to_string_lossy(), cx);
         window.press("enter", cx);
     })
