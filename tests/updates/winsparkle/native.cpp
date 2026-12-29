@@ -14,10 +14,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -158,7 +161,7 @@ protected:
 // calls. This seam covers synchronous success without a certificate or HTTP bypass.
 namespace scripted
 {
-enum class Result { Success, OpenError, ReadError, SinkError, TimeoutError, CancelOpen, CancelRead, Redirect };
+enum class Result { Success, OpenError, DnsError, NotFound, ReadError, DiskFull, TimeoutError, CancelOpen, CancelRead, Redirect };
 static Result result;
 static FixtureThread* cancelThread;
 static bool session, request, badOwnership;
@@ -190,6 +193,7 @@ static HINTERNET WINAPI OpenURL(HINTERNET handle, LPCSTR, LPCSTR, DWORD, DWORD f
     ++opens;
     if (result == Result::CancelOpen) cancelThread->RequestCancel();
     if (result == Result::OpenError) { SetLastError(ERROR_INTERNET_CANNOT_CONNECT); return NULL; }
+    if (result == Result::DnsError) { SetLastError(ERROR_INTERNET_NAME_NOT_RESOLVED); return NULL; }
     request = true;
     return Request(); // No callback is sent for this synchronous success.
 }
@@ -198,7 +202,8 @@ static BOOL WINAPI Header(HINTERNET handle, DWORD query, LPVOID value, LPDWORD l
     badOwnership |= handle != Request() || !request;
     if (query == (HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER))
     {
-        *static_cast<DWORD*>(value) = result == Result::Redirect && opens == 1 ? 302 : 200;
+        *static_cast<DWORD*>(value) = result == Result::NotFound ? 404 :
+                                     result == Result::Redirect && opens == 1 ? 302 : 200;
         return TRUE;
     }
     if (query == HTTP_QUERY_LOCATION)
@@ -246,8 +251,9 @@ static BOOL WINAPI Close(HINTERNET handle)
 static void TestSynchronousRequestOwnership()
 {
     using scripted::Result;
-    for (auto result : {Result::Success, Result::OpenError, Result::ReadError, Result::SinkError, Result::TimeoutError,
-                        Result::CancelOpen, Result::CancelRead, Result::Redirect})
+    for (auto result : {Result::OpenError, Result::DnsError, Result::NotFound, Result::ReadError,
+                        Result::DiskFull, Result::TimeoutError, Result::CancelOpen, Result::CancelRead,
+                        Result::Redirect, Result::Success})
     {
         FixtureThread thread;
         thread.Start(); thread.Join();
@@ -259,7 +265,8 @@ static void TestSynchronousRequestOwnership()
         {
             void Add(const void* bytes, size_t size) override
             {
-                if (scripted::result == Result::SinkError) throw std::runtime_error("fixture sink error");
+                if (scripted::result == Result::DiskFull)
+                    throw std::system_error(std::make_error_code(std::errc::no_space_on_device));
                 StringDownloadSink::Add(bytes, size);
             }
         } sink;
@@ -269,15 +276,19 @@ static void TestSynchronousRequestOwnership()
             Check(thread.IsCancelled(download), "cancel must unwind after the synchronous API returns");
             Check(sink.data.empty(), "cancelled bytes must not reach the sink");
         }
-        else if (result == Result::OpenError || result == Result::ReadError || result == Result::SinkError || result == Result::TimeoutError)
+        else if (result != Result::Success && result != Result::Redirect)
+        {
             Reject(download);
+            Check(sink.data.empty(), "failed requests do not deliver the fixture");
+        }
         else
         {
             download();
             Check(sink.data == "abc" && scripted::reads == 2, "synchronous open/read/EOF without any callback");
         }
         const unsigned sessions = result == Result::Redirect ? 2 : 1;
-        const unsigned requests = result == Result::OpenError || result == Result::TimeoutError ? 0 : sessions;
+        const bool noRequest = result == Result::OpenError || result == Result::DnsError || result == Result::TimeoutError;
+        const unsigned requests = noRequest ? 0 : sessions;
         Check(!scripted::session && !scripted::request && !scripted::badOwnership, "exclusive synchronous handle ownership");
         Check(scripted::closedSessions == sessions && scripted::closedRequests == requests, "all request handles closed exactly once");
     }
@@ -411,6 +422,38 @@ static void TestLoopbackRequestOwnership()
         // or borrowed read buffer left for delayed WinINet activity to access.
         request.reset();
     }
+}
+
+static Appcast TestWindowsFeed(const SHA256Digest& expected)
+{
+    // Read only the loopback fixture. Never follow a URL or launch a file here.
+    std::ifstream input("release-fixture/feed.xml", std::ios::binary);
+    std::string xml((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    std::ifstream keyFile("release-fixture/public.b64");
+    std::string key;
+    keyFile >> key;
+    Check(win_sparkle_set_eddsa_public_key(key.c_str()) == 1, "loopback fixture public key");
+    const std::wstring file = L"release-fixture\\payload.bin";
+    const std::string url = "https://github.com/narumiruna/mangameeya-rust/releases/download/v1.0.1/"
+                            "MangaMeeya-Rust_1.0.1_windows-setup.exe";
+    const auto offers = Appcast::Load(xml);
+    Check(offers.size() == 1, "Windows x64 appcast on Windows 10 or later");
+    const auto& offer = offers.front();
+    Check(offer.Version == "1.0.1" && offer.MinOSVersion == "10.0.0", "appcast version fields");
+    Check(UpdateChecker::CompareVersions("1.0.0", offer.Version) < 0 &&
+          UpdateChecker::CompareVersions("1.0.1", offer.Version) == 0 &&
+          UpdateChecker::CompareVersions("1.0.2", offer.Version) > 0, "newer, same and older offers");
+    Check(offer.enclosure.OS == "windows-x64" && offer.enclosure.DownloadURL == url, "Windows setup enclosure");
+    Check(offer.Description == u8"更新 <b>notes</b> & fixes", "decoded UTF-8 release notes");
+    const auto& signature = offer.enclosure.EdDsaSignature;
+    Check(SignatureVerifier::VerifyEdDSASignatureValid(file, signature) == expected,
+          "appcast signature verifies the fixture payload");
+    auto wrongSig = signature;
+    wrongSig.at(0) = signature.at(0) == 'A' ? 'B' : 'A';
+    Reject([&] { SignatureVerifier::VerifyEdDSASignatureValid(file, wrongSig); }, "Invalid update signature");
+    xml.replace(xml.find(offer.enclosure.OS), offer.enclosure.OS.size(), "windows-arm64");
+    Check(Appcast::Load(xml).empty(), "foreign architecture must not be offered");
+    return offer;
 }
 
 static void TestByteBounds(const std::wstring& directory, const std::string& signature)
@@ -665,8 +708,8 @@ int main()
         Check(digest == expected, "verified SHA256 abc known answer");
         Reject([&] { SignatureVerifier::VerifyEdDSASignatureValid(file, ""); });
         Reject([&] { SignatureVerifier::VerifyEdDSASignatureValid(file, sig + " "); });
-        auto wrongSig = sig; wrongSig[0] = wrongSig[0] == 'A' ? 'B' : 'A';
-        Reject([&] { SignatureVerifier::VerifyEdDSASignatureValid(file, wrongSig); });
+        std::cerr << "native: Windows x64 appcast and payload signature\n";
+        const auto offer = TestWindowsFeed(expected);
         std::array<unsigned char, 32> otherSeed = seed; otherSeed[0] ^= 1;
         std::array<unsigned char, 32> otherPub;
         std::array<unsigned char, 64> otherSecret;
@@ -751,6 +794,8 @@ int main()
                 if (auto text = wxDynamicCast(child, wxTextCtrl)) notes = text;
             Check(notes && notes->GetValue() == wxString::FromUTF8(info.Description), "notes are literal text");
             Check(!notes->IsEditable(), "notes are read only");
+            dialog.StateUpdateAvailable(offer, false);
+            Check(!notes->IsEditable() && notes->GetValue() == L"更新 <b>notes</b> & fixes", "literal UTF-8 appcast notes");
             const int before = callbackCount;
             dialog.StateUpdateDownloaded(file, digest, delivered.downloadToken);
             Check(callbackCount == before, "completion without an active download is ignored");
@@ -761,7 +806,7 @@ int main()
         SecureZeroMemory(seed.data(), seed.size());
         SecureZeroMemory(secret.data(), secret.size());
         SecureZeroMemory(otherSecret.data(), otherSecret.size());
-        std::cout << "PASS: synchronous request ownership, loopback TLS error/timeout/cancel, periodic guard, byte bounds, callback locks, active offer identity, Ed25519/CNG identity, rejection cases, event copy, fixed path, inert notes\n";
+        std::cout << "PASS: synchronous request ownership, loopback TLS error/timeout/cancel, periodic guard, byte bounds, callback locks, active offer identity, Windows x64 appcast, Ed25519/CNG identity, rejection cases, event copy, fixed path, inert notes\n";
         return 0;
     }
     catch (const std::exception& e)

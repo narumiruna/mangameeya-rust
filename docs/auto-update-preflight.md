@@ -8,6 +8,10 @@ The user reduced the active scope to
 [release notifications](release-notifications.md) on 2026-11-09. Notification
 checks do not resolve or replace the installation requirements below.
 
+This record describes the original unmodified SDKs. For the subsequent patched
+SDK, release fixture and GPUI experiments, see the
+[verification matrix](verification.md#confirmed-auto-update-preflight).
+
 The approved plan is [2026-11-07_confirmed-auto-update-plan.md](plans/2026-11-07_confirmed-auto-update-plan.md).
 Work started from `main` at `527b1de4f2ce3546d6e3cca1a866b9d2dcb614d1`
 on branch `narumi/feat/confirmed-auto-update`.

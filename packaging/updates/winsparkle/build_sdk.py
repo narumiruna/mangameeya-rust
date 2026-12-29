@@ -140,7 +140,24 @@ def build(source: Path, output: Path) -> None:
     sources = [source / "src" / p for p in ["appcast.cpp", "appcontroller.cpp", "dll_api.cpp", "download.cpp", "error.cpp", "settings.cpp", "signatureverifier.cpp", "threads.cpp", "updatechecker.cpp"]]
     libs = ["WinSparkle_wx.lib", "WinSparkle_expat.lib", "WinSparkle_ed25519.lib", "comctl32.lib", "kernel32.lib", "user32.lib", "rpcrt4.lib", "version.lib", "wininet.lib", "shlwapi.lib", "crypt32.lib", "bcrypt.lib", "gdi32.lib", "advapi32.lib", "shell32.lib", "ole32.lib", "oleaut32.lib", "uuid.lib"]
     exe = test_out / "native.exe"
-    run(["cl.exe", "/nologo", "/EHsc", "/std:c++17", "/MT", "/W3", "/DUNICODE", "/D_UNICODE", "/DXML_STATIC", "/DBUILDING_WIN_SPARKLE", "/D_CRT_SECURE_NO_WARNINGS", *[f"/I{p}" for p in include], ROOT / "tests/updates/winsparkle/native.cpp", *sources, f"/Fe{exe}", f"/Fo{test_out}\\", f"/Fd{test_out / 'native.pdb'}", "/link", "/LTCG", source / "x64/Release/WinSparkle/winsparkle.res", source / "x64/Release/WinSparkle/translations.res", f"/LIBPATH:{dll_out}", *libs], cwd=source, env=env, timeout=1200, log=output / "test-build.log")
+    # VerifyVersionInfoW needs a Windows 10-aware host to accept minimumSystemVersion 10.0.0.
+    manifest = test_out / "windows-10.manifest"
+    manifest.write_text(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\n'
+        '  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">\n'
+        '    <application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application>\n'
+        '  </compatibility>\n'
+        '</assembly>\n', encoding="utf-8")
+    run(["cl.exe", "/nologo", "/EHsc", "/std:c++17", "/MT", "/W3", "/DUNICODE", "/D_UNICODE", "/DXML_STATIC",
+         "/DBUILDING_WIN_SPARKLE", "/D_CRT_SECURE_NO_WARNINGS", *[f"/I{p}" for p in include],
+         ROOT / "tests/updates/winsparkle/native.cpp", *sources, f"/Fe{exe}", f"/Fo{test_out}\\", f"/Fd{test_out / 'native.pdb'}",
+         "/link", "/LTCG", "/MANIFEST:EMBED", f"/MANIFESTINPUT:{manifest}", source / "x64/Release/WinSparkle/winsparkle.res",
+         source / "x64/Release/WinSparkle/translations.res", f"/LIBPATH:{dll_out}", *libs],
+        cwd=source, env=env, timeout=1200, log=output / "test-build.log")
+    run(["uv", "run", "--no-project", "--python", "3.13", ROOT / "tests/updates/appcast/test_appcast.py",
+         "--sdk-input", "windows-x64", test_out / "release-fixture"],
+        cwd=ROOT, env=env, log=output / "fixture.log")
     run([exe], cwd=test_out, env=env, timeout=60, log=output / "native-tests.log")
     dll = dll_out / "WinSparkle.dll"
     for kind in ["imports", "exports"]:

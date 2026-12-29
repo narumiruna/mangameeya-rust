@@ -44,6 +44,11 @@ x86_64. It fails on non-macOS hosts and requires full Xcode, not Command Line To
 
 1. Build the patched real `Sparkle.xcodeproj` framework and nested tools in Release.
 2. Run the new `SUHardenedInstallerTest` XCTest class in the real Sparkle unit target:
+   - `testGitHubReleaseFixture` reads the loopback fixture for the running
+     architecture. Sparkle extracts and verifies the XML signature, parses the
+     item for host 1.0.0, and checks version 1.0.1, the ZIP URL, minimum OS,
+     literal notes, size and payload signature. A signature from the other
+     content must fail. No SDK download or installation is initiated.
    - Production COMMIT policy: reject missing/wrong/expired authorization, disarm on
      precommit host death, reject post-cancel COMMIT, wait before install, install once.
    - Compile isolated real Mach-O app fixtures with Xcode's compiler.

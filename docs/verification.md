@@ -495,16 +495,45 @@ The screenshot and logs are generated evidence, not committed assets. The screen
 
 ## Confirmed auto-update preflight
 
-The approved auto-update plan is blocked at its initial technical gate. No updater
-was integrated into the reader, installers, packages, or release workflow.
-The [preflight record](auto-update-preflight.md) contains the pinned SDK source/API
-findings, limited native Windows crypto/ABI smoke results, unchanged-application
-baseline failures and reruns, and required owner/design actions.
+**Installation remains blocked.** The reader still only [notifies users](release-notifications.md).
+These checks exercise separate parts of the [update plan](plans/2026-11-07_confirmed-auto-update-plan.md).
+They do not establish an end-to-end pass. See the [original SDK findings](auto-update-preflight.md)
+for the reasons to require a verified installer handoff and explicit final consent.
 
-The Windows smoke check is not a GPUI/SDK callback or installation test. macOS SDK
-runtime, signing, notarization, and actual updates remain unverified. Existing
-reader CI success cannot satisfy the updater acceptance criteria. Do not report
-this plan as complete or use test signing keys for a production package.
+Record the revision, OS and process architecture with each result. From the repository root:
+
+```sh
+git rev-parse HEAD
+uv run --no-project --python 3.13 tests/updates/appcast/test_appcast.py -v
+cargo test --locked -p mangameeya-rust --test update_handoff
+CHANGENOTE_BIN=changenote uv run --no-project python -m unittest discover -s tests/release -v
+```
+
+Use the [pinned release CLI](../.changenote/README.md) and `cargo fetch --locked` before the release tests.
+For the [native SDK checks](../packaging/updates/README.md), retain `provenance.json`,
+`evidence.json`, native test logs and the XCTest summary where applicable. Match
+these to the tested revision, not just the last successful workflow on another tag.
+
+Local preflight on 2026-12-29, extending `8beeaf76636c` on macOS arm64:
+7 loopback and release-contract tests, 11 GPUI tests and 22 release tests passed.
+The patched Sparkle build passed 12 XCTest methods on arm64 and 12 with an x86_64
+process under Rosetta. This is not a physical Intel run. The Windows source checks
+passed locally; use the Windows workflow result for MSVC and native runtime evidence.
+
+| Criteria | Evidence in this preflight | Still required before integration or release |
+| --- | --- | --- |
+| A1–A2 | The fixture maps all three stable release URLs. Native parser tests check the offer. | Test installed SDK networking, OS and architecture filters, explicit consent, one scheduler and manual checks. |
+| A3, A6, A13 | `update_handoff` uses GPUI prompts, a controlled reply channel, actual temporary page exports and settings files. It checks cancellation, stale callbacks, close, save failure and lost replies. | Connect the real callbacks to the host. Prove disarm, shutdown veto and callback lifetime across process loss. A dropped test window is not process termination. |
+| A4–A5 | The Python client checks TLS, redirects, missing assets, interrupted transfers and signatures. Native tests consume the fetched bytes. Only macOS verifies a signed XML feed. | Exercise SDK transport and recovery with trusted test endpoints. Check offline reading, disk errors and no installation after any validation failure. |
+| A7–A8 | The Sparkle policy test uses child processes. WinSparkle checks the verified buffer digest, not execution. | Exercise concurrent launches, the sealed Windows helper, wait for actual exit, NSIS upgrades, locked files, rollback and HKCU consistency. |
+| A9 | Sparkle XCTest replaces a temporary bundle and injects failures. | Prove authenticated XPC, process-agent waits and restart on both architectures. Verify Developer ID and notarization separately. |
+| A10–A11, A14 | The GPUI host reads back a saved position; it does not replace the reader. | Check a single new window, all reading data, both resume settings, 11 associations, old settings, keyboard and all three locales. |
+| A12 | The mock uploader demonstrates why success after a same-name rebuild is insufficient. The offline rehearsal compares five packages before considering three feeds. | Verify remote bytes, signatures, partial publication and retry with the protected release workflow. No XML is published by these tests. |
+| A15 | SDK source and patch digests and native test counts are checked separately. | Review the distribution licenses, public keys, final packages and release changes before shipping. |
+
+1. **Native platform maintainers:** Use isolated users and disposable A and B installations. Provide an approved Apple test signing environment that satisfies Sparkle's XPC requirement. Do not change system TLS trust or bypass code-signing checks. Capture confirmation, final save, one COMMIT, process exit, replacement and one new window in order. Repeat with pre-commit failure and failed replacement; show that A remains usable. Neither SDK unit tests nor CI rendering tests replace these runs.
+2. **Release owners:** Keep production signing material out of PR jobs. Review public keys and protected signing, backup, Developer ID and notarization arrangements. Supply only sanitized results. Do not enable production signing or upload feeds as part of preflight.
+3. **Release maintainers:** After separate release authorization, check anonymous access to the complete first release. Install the first updater-capable version manually. Only the next stable release can establish a real GitHub Releases upgrade.
 
 ## Independent Preferences window verification
 

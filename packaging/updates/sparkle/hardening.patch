@@ -1123,7 +1123,7 @@ diff --git a/Sparkle/SPUUserDriver.h b/Sparkle/SPUUserDriver.h
 diff --git a/Tests/SUInstallerTest.m b/Tests/SUInstallerTest.m
 --- a/Tests/SUInstallerTest.m
 +++ b/Tests/SUInstallerTest.m
-@@ -13,6 +13,377 @@
+@@ -13,6 +13,437 @@
  #import "SUInstallerProtocol.h"
  #import "SPUInstallationType.h"
  #import <unistd.h>
@@ -1134,6 +1134,13 @@ diff --git a/Tests/SUInstallerTest.m b/Tests/SUInstallerTest.m
 +#import <signal.h>
 +#import "SUErrors.h"
 +#import "../Autoupdate/SPUInstallationCommitState.h"
++#import "SPUExtractSignedFeed.h"
++#import "SUSignatureVerifier.h"
++#import "SUSignatures.h"
++#import "SUAppcast+Private.h"
++#import "SUAppcastItem.h"
++#import "SPUAppcastItemStateResolver.h"
++#import "SUStandardVersionComparator.h"
 +
 +// These tests run the same policy header and plain installer as Autoupdate.
 +// They do not claim an authenticated XPC or GPUI integration test.
@@ -1186,6 +1193,59 @@ diff --git a/Tests/SUInstallerTest.m b/Tests/SUInstallerTest.m
 +@end
 +
 +@implementation SUHardenedInstallerTest
++
++- (void)testGitHubReleaseFixture
++{
++    // These bytes came through the isolated HTTPS fixture. No updater or installer runs here.
++    NSString *folder = NSProcessInfo.processInfo.environment[@"MM_RELEASE_FIXTURE"];
++    if (folder.length == 0) {
++        XCTFail(@"Missing signed feed fixture");
++        return;
++    }
++    NSData *xml = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"feed.xml"]];
++    NSData *payload = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"payload.bin"]];
++    NSString *key = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"public.b64"] encoding:NSASCIIStringEncoding error:NULL];
++    if (xml.length == 0 || payload.length == 0 || key.length == 0) {
++        XCTFail(@"Incomplete signed feed fixture");
++        return;
++    }
++    SUPublicKeys *keys = [[SUPublicKeys alloc] initWithEd:key dsa:nil];
++    SUSignatureVerifier *verifier = [[SUSignatureVerifier alloc] initWithPublicKeys:keys];
++    NSString *signature = nil;
++    uint64_t length = 0;
++    NSData *content = SPUExtractAppcastContent(xml, &signature, &length);
++    XCTAssertEqual(length, content.length);
++    SUSignatures *feed = [[SUSignatures alloc] initWithEd:signature dsa:nil];
++    NSError *error = nil;
++    if (![verifier verifyData:content signatures:feed fileKind:@"appcast" verifierInformation:nil error:&error]) {
++        XCTFail(@"Appcast verification failed: %@", error);
++        return;
++    }
++    XCTAssertFalse([verifier verifyData:xml signatures:feed fileKind:@"appcast" verifierInformation:nil error:NULL]);
++
++    SUStandardVersionComparator *versions = SUStandardVersionComparator.defaultComparator;
++    SPUAppcastItemStateResolver *resolver = [[SPUAppcastItemStateResolver alloc] initWithHostVersion:@"1.0.0" applicationVersionComparator:versions standardVersionComparator:versions];
++    SUAppcast *appcast = [[SUAppcast alloc] initWithXMLData:content relativeToURL:nil stateResolver:resolver signingValidationStatus:SPUAppcastSigningValidationStatusSucceeded error:&error];
++    XCTAssertEqual(appcast.items.count, 1U, @"%@", error);
++    SUAppcastItem *item = appcast.items.firstObject;
++    XCTAssertEqualObjects(item.versionString, @"1.0.1");
++    XCTAssertTrue(item.macOsUpdate && item.minimumOperatingSystemVersionIsOK);
++    XCTAssertEqualObjects(item.minimumSystemVersion, @"12.0");
++    XCTAssertEqualObjects(item.itemDescriptionFormat, @"plain-text");
++    XCTAssertEqualObjects(item.itemDescription, @"更新 <b>notes</b> & fixes");
++#if defined(__x86_64__)
++    NSString *target = @"x86_64-apple-darwin";
++#else
++    NSString *target = @"aarch64-apple-darwin";
++#endif
++    NSString *url = [NSString stringWithFormat:@"https://github.com/narumiruna/mangameeya-rust/releases/download/v1.0.1/MangaMeeya-Rust_1.0.1_%@.zip", target];
++    XCTAssertEqualObjects(item.fileURL.absoluteString, url);
++    XCTAssertEqual(item.contentLength, payload.length);
++    NSString *enclosure = item.propertiesDictionary[@"enclosure"][@"sparkle:edSignature"];
++    SUSignatures *update = [[SUSignatures alloc] initWithEd:enclosure dsa:nil];
++    XCTAssertTrue([verifier verifyData:payload signatures:update fileKind:@"update" verifierInformation:nil error:&error], @"%@", error);
++    XCTAssertFalse([verifier verifyData:content signatures:update fileKind:@"update" verifierInformation:nil error:NULL]);
++}
 +
 +- (NSInteger)runningArchitecture
 +{
