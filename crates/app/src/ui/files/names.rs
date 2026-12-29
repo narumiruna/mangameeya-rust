@@ -24,6 +24,7 @@ pub(super) fn compact(
         .unwrap_or(name.len());
 
     // A volume can differ from one sibling and an edition from the other.
+    let mut keep_lead = false;
     let mut earliest = (stem, stem);
     let mut latest = (0, 0);
     for sibling in [rows[..index].last(), rows.get(index + 1)]
@@ -36,6 +37,9 @@ pub(super) fn compact(
         if sibling.path.parent() != row.path.parent() || other.is_directory != entry.is_directory {
             continue;
         }
+        // A series can differ at the very first grapheme, even when the
+        // other neighbor needs the entire shared volume and edition suffix.
+        keep_lead |= name.first().copied() != other.name.graphemes(true).next();
         if let Some(span) = difference(&name, stem, &other.name) {
             // Keep each mismatch intact: its end can be the character
             // after a distinguishing space, not just the next grapheme.
@@ -88,8 +92,9 @@ pub(super) fn compact(
         };
         let to = expand_right(second + 1);
         let with_prefix = |left: usize, tail: &str| {
-            (left > 0 && fits(&format!("…{tail}")))
-                .then(|| longest(left, fits, |n| format!("{}…{tail}", name[..n].concat())))
+            let min = usize::from(keep_lead);
+            let label = |n| format!("{}…{tail}", name[..min + n].concat());
+            (left > min && fits(&label(0))).then(|| longest(left - min, fits, label))
         };
 
         // Drop a long common suffix before sacrificing the distinction itself.
@@ -441,6 +446,74 @@ mod tests {
             for budget in 12..=32 {
                 let [a, b] = [0, 1].map(|i| compact(&rows, i, budget as f32, width));
                 assert_ne!(a, b, "at {at}, width {budget}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_issue_cannot_displace_the_series_name() {
+        for (first, second) in [("Blue Train", "Night Train"), ("青い列車", "夜行列車")] {
+            let rows = [(first, 1), (first, 2), (second, 2), (second, 3)]
+                .map(|(title, n)| row(&format!("{title} 0{n} [Digital].cbz")));
+            for budget in 12..=26 {
+                let labels = [0, 1, 2, 3].map(|i| compact(&rows, i, budget as f32, width));
+                assert!(
+                    labels.windows(2).all(|pair| pair[0] != pair[1]),
+                    "{labels:?}, width {budget}"
+                );
+                for (i, title) in [(1, first), (2, second)] {
+                    assert!(
+                        labels[i].starts_with(title.chars().next().unwrap()),
+                        "{labels:?}"
+                    );
+                    assert!(
+                        labels[i].contains("02") && labels[i].ends_with(".cbz"),
+                        "{labels:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_labels_separate_sorted_issues_across_series_boundaries() {
+        let mut rows = Vec::new();
+        for series in [
+            "Blue Train",
+            "Blue Tram",
+            "Dark Train",
+            "The Blue Train",
+            "The Night Train",
+            "Night Train",
+            "NightTrain",
+        ] {
+            for volume in ["01", "02", "09", "10"] {
+                for edition in ["初版", "修訂"] {
+                    rows.push(row(&format!(
+                        "{series} 第{volume}卷 [定本{edition}] [Digital].cbz"
+                    )));
+                }
+            }
+        }
+        rows.sort_by(|a, b| {
+            natord::compare_ignore_case(
+                &a.entry.as_ref().unwrap().name,
+                &b.entry.as_ref().unwrap().name,
+            )
+            .then_with(|| a.path.cmp(&b.path))
+        });
+        for budget in 12..=32 {
+            let names = (0..rows.len())
+                .map(|i| compact(&rows, i, budget as f32, width))
+                .collect::<Vec<_>>();
+            for (i, pair) in names.windows(2).enumerate() {
+                assert_ne!(
+                    pair[0],
+                    pair[1],
+                    "width {budget}: {:?} and {:?}",
+                    rows[i].path,
+                    rows[i + 1].path
+                );
             }
         }
     }
