@@ -215,12 +215,17 @@ Output includes `dll/WinSparkle.dll`, the native test executable,
 `dll-imports.txt`, `dll-exports.txt`, build/test logs and `evidence.json`. Keep these files under
 ignored `target/`; do not commit or redistribute test binaries.
 
-## Recorded evidence and remaining limits
+## Historical Windows evidence and remaining limits
+
+The run below predates cases 15–16, the HTTPS fixture and the Windows 10
+compatibility manifest. Those changes require a new native run. Check the
+`winsparkle / x64` CI job and its `native-tests.log` for the revision under
+review. Source checks alone do not establish a native pass.
 
 The exact ZIP patch, all 26 after-image hashes, 14 source checks, x64 DLL
-compilation, focused native executable and built-DLL ABI probe passed on this
+compilation, earlier native executable and built-DLL ABI probe passed on a
 Windows host with Visual Studio 18/MSVC 14.51. Native source builds used the
-pinned released dependencies. Current native logs are under
+pinned released dependencies. The logs for that run were under
 `target/update-planning/winsparkle-lifecycle-native/`. The real local TLS stall
 completed in 12,053 ms with a configured 10,000 ms phase timeout; do not infer a
 hard total deadline from the setting. Seven portable build-helper guard tests
