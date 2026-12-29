@@ -1,6 +1,15 @@
 use crate::file_tree::VisibleRow;
 use unicode_segmentation::UnicodeSegmentation;
 
+// The anchor must stay intact (e.g. both sides of a gap). The remainder
+// through `end` may include a second change, such as a later edition.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Difference {
+    start: usize,
+    anchor_end: usize,
+    end: usize,
+}
+
 pub(super) fn compact(
     rows: &[VisibleRow],
     index: usize,
@@ -24,29 +33,25 @@ pub(super) fn compact(
         .unwrap_or(name.len());
 
     // A volume can differ from one sibling and an edition from the other.
-    let mut keep_lead = false;
-    let mut earliest = (stem, stem);
-    let mut latest = (0, 0);
-    for sibling in [rows[..index].last(), rows.get(index + 1)]
+    let mut min_prefix = 0;
+    let mut spans = [rows[..index].last(), rows.get(index + 1)]
         .into_iter()
         .flatten()
-    {
-        let Some(other) = &sibling.entry else {
-            continue;
-        };
-        if sibling.path.parent() != row.path.parent() || other.is_directory != entry.is_directory {
-            continue;
-        }
-        // A series can differ at the very first grapheme, even when the
-        // other neighbor needs the entire shared volume and edition suffix.
-        keep_lead |= name.first().copied() != other.name.graphemes(true).next();
-        if let Some(span) = difference(&name, stem, &other.name) {
-            // Keep each mismatch intact: its end can be the character
-            // after a distinguishing space, not just the next grapheme.
-            earliest = earliest.min(span);
-            latest = latest.max(span);
-        }
-    }
+        .filter_map(|sibling| {
+            let other = sibling.entry.as_ref()?;
+            if sibling.path.parent() != row.path.parent()
+                || other.is_directory != entry.is_directory
+            {
+                return None;
+            }
+            let span = difference(&name, stem, &other.name)?;
+            // Keep the entire leading distinction in "X Press" versus "XPress".
+            if span.start == 0 {
+                min_prefix = min_prefix.max(span.anchor_end);
+                return None;
+            }
+            Some(span)
+        });
 
     let balanced = |n: usize| {
         let tail = n.div_ceil(2).max(name.len() - stem).min(n);
@@ -56,9 +61,12 @@ pub(super) fn compact(
             name[name.len() - tail..].concat()
         )
     };
-    let (start, early_end) = earliest;
-    let (latest_start, end) = latest;
-    if start < end {
+    if let Some(a) = spans.next() {
+        let b = spans.next().unwrap_or(a);
+        let early = a.min(b);
+        let late = a.max(b);
+        let start = early.start;
+        let end = late.end;
         // Keep the whole number and its markers, not just the changed digit.
         let expand_left = |mut i: usize| {
             while i > 0 && marker(name[i - 1], &["第", "["]) {
@@ -75,9 +83,9 @@ pub(super) fn compact(
         // Prefer a single gap when the prefix already distinguishes both neighbors.
         // The preferred issue span must not end inside a difference, such
         // as the gap and first letter following a closing edition bracket.
-        let issue = volume_and_edition(&name[..stem], start, latest_start)
+        let issue = volume_and_edition(&name[..stem], start, late.start)
             .map(|(left, right)| (left, right.max(end)));
-        let prefix = issue.map_or_else(|| expand_right(latest_start + 1), |(_, right)| right);
+        let prefix = issue.map_or_else(|| expand_right(late.anchor_end), |(_, right)| right);
         let needed = prefix + prefix.max(name.len() - stem);
         if needed < name.len() && fits(&balanced(needed)) {
             return longest(name.len(), fits, balanced);
@@ -85,38 +93,43 @@ pub(super) fn compact(
         let from = expand_left(start);
         // Keep the first mismatch against each neighbor. Only use the
         // far end (e.g. a publication year) if both need the same mismatch.
-        let second = if latest_start > start {
-            latest_start
+        let (second, anchor_end) = if late.start > start {
+            (late.start, late.anchor_end)
         } else {
-            end - 1
+            (end - 1, end)
         };
-        let to = expand_right(second + 1);
+        let to = expand_right(anchor_end);
         let with_prefix = |left: usize, tail: &str| {
-            let min = usize::from(keep_lead);
-            let label = |n| format!("{}…{tail}", name[..min + n].concat());
-            (left > min && fits(&label(0))).then(|| longest(left - min, fits, label))
+            let label = |n| format!("{}…{tail}", name[..min_prefix + n].concat());
+            (left > min_prefix && fits(&label(0))).then(|| longest(left - min_prefix, fits, label))
         };
 
         // Drop a long common suffix before sacrificing the distinction itself.
         let extension = name[stem..].concat();
+        let ending = |left: usize, right: usize| {
+            let part = name[left..right].concat();
+            if right < stem {
+                format!("{}…{extension}", part.trim())
+            } else {
+                // Trim only at the ellipsis, not at the extension boundary.
+                format!("{}{extension}", part.trim_start())
+            }
+        };
         let full = [(from, stem), (from, expand_right(end)), (start, end)];
-        let anchors = [(from, to), (start, second + 1)];
+        let anchors = [(from, to), (start, anchor_end)];
         for (left, right) in issue
             .into_iter()
             .flat_map(|(left, right)| [(left, stem), (left, right)])
             .chain(full)
-            .chain(anchors.into_iter().filter(|_| second + 1 < end))
+            .chain(anchors.into_iter().filter(|_| anchor_end < end))
         {
-            let suffix = if right < stem { "…" } else { "" };
             if right < stem {
                 let label = format!("{}…{extension}", name[..right].concat().trim_end());
                 if fits(&label) {
                     return label;
                 }
             }
-            let part = name[left..right].concat();
-            let tail = format!("{}{suffix}{extension}", part.trim());
-            if let Some(label) = with_prefix(left, &tail) {
+            if let Some(label) = with_prefix(left, &ending(left, right)) {
                 return label;
             }
         }
@@ -124,44 +137,41 @@ pub(super) fn compact(
         // A long shared subtitle can separate a volume and an edition.
         // Elide it instead of reverting to two identical ends.
         let last_start = expand_left(second);
-        let first_end = if early_end < last_start {
-            expand_right(early_end).min(last_start)
+        let first_end = if early.end < last_start {
+            expand_right(early.end).min(last_start)
         } else {
             // Overlapping intervals: the earlier neighbor differs again
             // beyond the second anchor. Keep its first marker for the split.
-            expand_right(start + 1)
+            expand_right(early.anchor_end)
         };
         let first = name[from..first_end].concat();
+        let anchor = name[start..early.anchor_end].concat();
         if first_end < last_start {
             let whole = expand_right(end);
             for right in [Some(whole), (to < whole).then_some(to)]
                 .into_iter()
                 .flatten()
             {
-                let last = name[last_start..right].concat();
-                let suffix = if right < stem { "…" } else { "" };
-                let tail = format!("…{}{suffix}{extension}", last.trim());
+                let tail = format!("…{}", ending(last_start, right));
                 let label = format!("{}{tail}", name[..first_end].concat().trim_end());
                 if fits(&label) {
                     return label;
                 }
                 // Drop shared digits before cutting the edition marker.
                 if let Some(label) = with_prefix(from, &format!("{}{tail}", first.trim()))
-                    .or_else(|| with_prefix(start, &format!("{}{tail}", name[start])))
+                    .or_else(|| with_prefix(start, &format!("{anchor}{tail}")))
                 {
                     return label;
                 }
             }
         }
-        if latest_start > start + 1
-            && let Some(label) = with_prefix(
-                start,
-                &format!("{}…{}…{extension}", name[start], name[latest_start]),
-            )
-        {
-            return label;
+        if late.start > early.anchor_end {
+            let last = ending(late.start, late.anchor_end);
+            if let Some(label) = with_prefix(start, &format!("{anchor}…{last}")) {
+                return label;
+            }
         }
-        for (left, part) in [(from, first.trim()), (start, name[start])] {
+        for (left, part) in [(from, first.trim()), (start, anchor.as_str())] {
             if !part.is_empty()
                 && let Some(label) = with_prefix(left, &format!("{part}…{extension}"))
             {
@@ -173,7 +183,7 @@ pub(super) fn compact(
     longest(name.len(), fits, balanced)
 }
 
-fn difference(name: &[&str], stem: usize, other: &str) -> Option<(usize, usize)> {
+fn difference(name: &[&str], stem: usize, other: &str) -> Option<Difference> {
     let letters = name.iter().copied();
     let parts = other.graphemes(true);
     let same = |(a, b): &(&str, &str)| a == b;
@@ -181,12 +191,19 @@ fn difference(name: &[&str], stem: usize, other: &str) -> Option<(usize, usize)>
     if front >= stem {
         return None;
     }
+    if front == 0 {
+        return Some(Difference {
+            start: 0,
+            anchor_end: 1,
+            end: 1,
+        });
+    }
     let back = letters
         .rev()
         .zip(parts.clone().rev())
         .take_while(same)
         .count();
-    let mut end = name.len() - back;
+    let end = name.len() - back;
 
     // Natural ordering skips whitespace. Align the remaining graphemes too,
     // so a space before a volume cannot hide a later edition difference.
@@ -204,14 +221,26 @@ fn difference(name: &[&str], stem: usize, other: &str) -> Option<(usize, usize)>
         Some(_) => front,
         None => {
             // If only spacing differs, keep a character on both sides of the gap.
-            end = name[front..stem]
+            let end = name[front..stem]
                 .iter()
                 .position(|g| !g.trim().is_empty())
                 .map_or(stem, |i| front + i + 1);
-            name[..front].iter().rposition(|g| !g.trim().is_empty())?
+            let start = name[..front]
+                .iter()
+                .rposition(|g| !g.trim().is_empty())
+                .unwrap_or(0);
+            return Some(Difference {
+                start,
+                anchor_end: end,
+                end,
+            });
         }
     };
-    (start > 0 && start < stem).then(|| (start, end.clamp(start + 1, stem)))
+    (start < stem).then(|| Difference {
+        start,
+        anchor_end: start + 1,
+        end: end.clamp(start + 1, stem),
+    })
 }
 
 // If either half of "第03卷 [初版]" changes, keep the pair together when it fits.
@@ -452,7 +481,13 @@ mod tests {
 
     #[test]
     fn a_shared_issue_cannot_displace_the_series_name() {
-        for (first, second) in [("Blue Train", "Night Train"), ("青い列車", "夜行列車")] {
+        for (first, second) in [
+            ("Blue Train", "Night Train"),
+            ("青い列車", "夜行列車"),
+            ("X Press", "XPress"),
+            ("X  Press", "XPress"),
+            ("X　Press", "XPress"),
+        ] {
             let rows = [(first, 1), (first, 2), (second, 2), (second, 3)]
                 .map(|(title, n)| row(&format!("{title} 0{n} [Digital].cbz")));
             for budget in 12..=26 {
@@ -466,9 +501,40 @@ mod tests {
                         labels[i].starts_with(title.chars().next().unwrap()),
                         "{labels:?}"
                     );
+                    if title.starts_with('X') && budget == 17 {
+                        assert!(labels[i].starts_with(title), "{labels:?}");
+                    }
+                    assert!(width(&labels[i]) <= budget as f32, "{labels:?}");
                     assert!(
                         labels[i].contains("02") && labels[i].ends_with(".cbz"),
                         "{labels:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_gap_survives_a_second_neighbor_with_a_different_volume() {
+        for title in [
+            "XPress # [Digital]",
+            " XPress # [Digital]",
+            "The Midnight Express [Vol #] The Voyage Across the Sea [Digital Edition]",
+        ] {
+            for at in title.char_indices().map(|(i, _)| i).chain([title.len()]) {
+                let spaced = format!("{} {}", &title[..at], &title[at..]);
+                let rows = [
+                    (spaced.as_str(), "01"),
+                    (&spaced, "02"),
+                    (title, "02"),
+                    (title, "03"),
+                ]
+                .map(|(text, n)| row(&format!("{}.cbz", text.replace('#', n))));
+                for budget in 12..=32 {
+                    let labels = [0, 1, 2, 3].map(|i| compact(&rows, i, budget as f32, width));
+                    assert!(
+                        labels.windows(2).all(|pair| pair[0] != pair[1]),
+                        "{spaced}, width {budget}: {labels:?}"
                     );
                 }
             }
