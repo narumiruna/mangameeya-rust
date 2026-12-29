@@ -82,20 +82,30 @@ fn visual_chrome_dimensions_and_status_center_survive_sizes_and_locales(cx: &mut
                     window.find("reading-progress").label(),
                     Some(progress.as_str())
                 );
-                let open = window.find("open");
-                assert_eq!(open.label(), Some(language.text(Text::Open)));
-                let open_id: gpui_kit::ElementId = "open".into();
-                assert!(
-                    gpui_kit::base::test_support::texts(window)
-                        .iter()
-                        .all(|text| !text.path().contains(&open_id) || !text.visible()),
-                    "Open must be icon-only, with no painted label"
-                );
+                let texts = gpui_kit::base::test_support::texts(window);
+                for (id, label) in [
+                    ("open", Text::Open),
+                    ("mode-single", Text::SinglePage),
+                    ("mode-spread", Text::TwoPages),
+                    ("mode-continuous", Text::Continuous),
+                ] {
+                    assert_eq!(window.find(id).label(), Some(language.text(label)));
+                    let element_id: gpui_kit::ElementId = id.into();
+                    assert!(
+                        texts
+                            .iter()
+                            .all(|text| !text.path().contains(&element_id) || !text.visible()),
+                        "{id} must be icon-only, with no painted label"
+                    );
+                }
                 for id in [
                     "main-menu",
                     "browser-toggle",
                     "open",
                     "sidebar-toggle",
+                    "mode-single",
+                    "mode-spread",
+                    "mode-continuous",
                     "inspector-toggle",
                     "bookmark",
                     "fullscreen",
@@ -106,18 +116,15 @@ fn visual_chrome_dimensions_and_status_center_survive_sizes_and_locales(cx: &mut
                         size(px(CONTROL_HEIGHT), px(CONTROL_HEIGHT))
                     );
                 }
-                for (id, full, compact) in [
-                    ("mode-single", Text::SinglePage, Text::CompactSingle),
-                    ("mode-spread", Text::TwoPages, Text::CompactSpread),
-                    ("mode-continuous", Text::Continuous, Text::CompactContinuous),
-                    ("direction", Text::DirectionRtl, Text::CompactRtl),
-                ] {
-                    painted_text(
-                        window,
-                        id,
-                        language.text(if width < 960. { compact } else { full }),
-                    );
-                }
+                painted_text(
+                    window,
+                    "direction",
+                    language.text(if width < 960. {
+                        Text::CompactRtl
+                    } else {
+                        Text::DirectionRtl
+                    }),
+                );
                 assert_eq!(
                     window.find("expand-sidebar").label(),
                     Some(language.text(Text::ExpandSidebar))

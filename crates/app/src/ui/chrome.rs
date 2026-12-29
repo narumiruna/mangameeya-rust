@@ -106,9 +106,7 @@ impl ReaderView {
         let prefs = &self.reader.settings.preferences;
         let browsing = self.content_mode == ContentMode::Browsing;
         let opened = self.reader.book.is_some() && !browsing;
-        // Drop decorative icons before shortening the visible labels. Tooltips and
-        // screen reader names stay the same at every width.
-        let show_icons = width >= px(1240.);
+        let wide = width >= px(1240.);
         let narrow = width < px(960.);
         let tight = width < px(1120.) && language == Language::English;
         let dense = narrow || tight;
@@ -164,12 +162,11 @@ impl ReaderView {
             .p_1()
             .rounded_md()
             .bg(cx.theme().muted);
-        for (id, mode, text, short, icon, command) in [
+        for (id, mode, text, icon, command) in [
             (
                 "mode-single",
                 ReadingMode::Single,
                 Text::SinglePage,
-                Text::CompactSingle,
                 IconName::FileText,
                 Command::Single,
             ),
@@ -177,7 +174,6 @@ impl ReaderView {
                 "mode-spread",
                 ReadingMode::Spread,
                 Text::TwoPages,
-                Text::CompactSpread,
                 IconName::Columns2,
                 Command::SetSpread,
             ),
@@ -185,24 +181,14 @@ impl ReaderView {
                 "mode-continuous",
                 ReadingMode::Continuous,
                 Text::Continuous,
-                Text::CompactContinuous,
                 IconName::Rows3,
                 Command::SetContinuous,
             ),
         ] {
-            let label = language.text(text);
-            let title = if narrow { language.text(short) } else { label };
             let button = self
-                .command_button(id, label, command, cx)
+                .icon_button(id, language.text(text), icon, command, cx)
                 .role(gpui_kit::Role::Tab)
-                .tooltip(label)
-                .disabled(!opened)
-                .h(px(CONTROL_HEIGHT))
-                .min_w(px(CONTROL_HEIGHT))
-                .when(show_icons, |button| button.icon(icon))
-                .when(dense, |button| button.px_1())
-                .when(tight, |button| button.xsmall())
-                .child(title.test_text(title));
+                .disabled(!opened);
             modes = modes.child(toggle(button, prefs.mode == mode));
         }
         let direction = direction_label(language, prefs.rtl);
@@ -226,7 +212,7 @@ impl ReaderView {
             .flex_none()
             .gap_3()
             .px_4()
-            .when(!show_icons, |bar| bar.gap_2().px_2())
+            .when(!wide, |bar| bar.gap_2().px_2())
             .when(dense, |bar| bar.gap_1().px_1())
             .when(tight && self.developer.enabled, |bar| bar.gap(px(2.)))
             .border_b_1()
@@ -282,7 +268,7 @@ impl ReaderView {
                 self.command_button("direction", direction_label, Command::Direction, cx)
                     .h(px(CONTROL_HEIGHT))
                     .min_w(px(CONTROL_HEIGHT))
-                    .when(show_icons, |button| button.icon(IconName::ArrowLeftRight))
+                    .when(wide, |button| button.icon(IconName::ArrowLeftRight))
                     .when(dense, |button| button.px_1())
                     .when(tight, |button| button.xsmall())
                     .child(direction_title.test_text(direction_title))
