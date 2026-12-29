@@ -69,7 +69,10 @@ pub(super) fn compact(
             i
         };
         // Prefer a single gap when the prefix already distinguishes both neighbors.
-        let issue = volume_and_edition(&name[..stem], start, latest_start);
+        // The preferred issue span must not end inside a difference, such
+        // as the gap and first letter following a closing edition bracket.
+        let issue = volume_and_edition(&name[..stem], start, latest_start)
+            .map(|(left, right)| (left, right.max(end)));
         let prefix = issue.map_or_else(|| expand_right(latest_start + 1), |(_, right)| right);
         let needed = prefix + prefix.max(name.len() - stem);
         if needed < name.len() && fits(&balanced(needed)) {
@@ -424,6 +427,20 @@ mod tests {
                 );
                 assert!(names[1].ends_with("02.cbz") && names[2].ends_with("02.cbz"));
                 assert!(names.windows(2).all(|pair| pair[0] != pair[1]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_volume_and_edition_do_not_mask_a_space_at_any_title_boundary() {
+        let title =
+            "The Midnight Express 02 [A]The Voyage Across the Sea and the Last Night of Summer";
+        for (at, _) in title.char_indices().skip(1) {
+            let rows =
+                [" ", ""].map(|gap| row(&format!("{}{gap}{}.cbz", &title[..at], &title[at..])));
+            for budget in 12..=32 {
+                let [a, b] = [0, 1].map(|i| compact(&rows, i, budget as f32, width));
+                assert_ne!(a, b, "at {at}, width {budget}");
             }
         }
     }
