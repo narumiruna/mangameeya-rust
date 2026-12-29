@@ -29,14 +29,19 @@ pub(super) fn disclosure_id(path: &Path) -> SharedString {
     format!("files-toggle:{:?}", path.as_os_str()).into()
 }
 
+struct PathSubmission {
+    token: RequestToken,
+    interrupted_root: Option<PathBuf>,
+    deferred_reveal: Option<PathBuf>,
+}
+
 pub(super) struct FilesUi {
     pub(super) model: FileTree,
     pub(super) list: ListState,
     pub(super) focus: FocusHandle,
     pub(super) search: Entity<InputState>,
     editing_path: bool,
-    path_submission: Option<RequestToken>,
-    interrupted_root: Option<PathBuf>,
+    path_submission: Option<PathSubmission>,
     pub(super) source: Option<PathBuf>,
     pub(super) manually_navigated: bool,
     last_navigation: Option<PathBuf>,
@@ -68,7 +73,6 @@ impl FilesUi {
             search,
             editing_path: false,
             path_submission: None,
-            interrupted_root: None,
             source: None,
             manually_navigated: false,
             last_navigation: None,
@@ -91,6 +95,9 @@ enum FilesAction {
 
 impl ReaderView {
     pub(super) fn files_cancel_reveal(&mut self, cx: &mut Context<Self>) {
+        if let Some(submission) = &mut self.files_ui.path_submission {
+            submission.deferred_reveal = None;
+        }
         if self.files_ui.reveal_target.is_some() {
             self.files_ui.model.clear_error();
         }
@@ -106,7 +113,6 @@ impl ReaderView {
 
     pub(super) fn files_close(&mut self, cx: &mut Context<Self>) {
         self.files_ui.path_submission = None;
-        self.files_ui.interrupted_root = None;
         self.files_ui.source = None;
         self.files_ui.reveal_target = None;
         self.files_ui.auto_reveal = false;
@@ -169,7 +175,6 @@ impl ReaderView {
         if location_changed {
             self.files_ui.editing_path = false;
             self.files_ui.path_submission = None;
-            self.files_ui.interrupted_root = None;
             if self.path_input.read(cx).focus_handle(cx).is_focused(window) {
                 self.files_ui.focus.focus(window, cx);
             }
@@ -231,7 +236,11 @@ impl ReaderView {
                         let navigated = was_navigation && view.files_ui.model.error().is_none();
                         // Only a successful path submission commits manual navigation.
                         // An older folder request must not close a newer editor.
-                        let submitted = view.files_ui.path_submission == Some(request.token);
+                        let submitted = view
+                            .files_ui
+                            .path_submission
+                            .as_ref()
+                            .is_some_and(|submission| submission.token == request.token);
                         view.files_ui.manually_navigated |= submitted && navigated;
                         let keep_draft =
                             !submitted && view.path_input.focus_handle(cx).is_focused(window);
@@ -312,25 +321,49 @@ impl ReaderView {
     }
 
     fn files_submit_path(&mut self, target: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.files_ui.path_submission.is_none() && self.files_ui.model.location().is_none() {
-            self.files_ui.interrupted_root = self.files_ui.last_navigation.clone();
-        }
+        // A retry replaces the worker token, not the state Escape should restore.
+        let ui = &mut self.files_ui;
+        let (interrupted_root, deferred_reveal) = match ui.path_submission.take() {
+            Some(previous) => (previous.interrupted_root, previous.deferred_reveal),
+            None => (
+                ui.last_navigation
+                    .as_ref()
+                    .filter(|_| ui.model.location().is_none())
+                    .cloned(),
+                ui.reveal_target
+                    .as_ref()
+                    .filter(|_| ui.auto_reveal)
+                    .cloned(),
+            ),
+        };
         self.files_browse(target, false, window, cx);
-        self.files_ui.path_submission = self.files_ui.model.navigation_token();
+        self.files_ui.path_submission =
+            self.files_ui
+                .model
+                .navigation_token()
+                .map(|token| PathSubmission {
+                    token,
+                    interrupted_root,
+                    deferred_reveal,
+                });
     }
 
     fn files_cancel_path_submission(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(token) = self.files_ui.path_submission.take() else {
+        let Some(submission) = self.files_ui.path_submission.take() else {
             return;
         };
-        if self.files_ui.model.is_navigation_request(token) {
+        if self.files_ui.model.is_navigation_request(submission.token) {
             self.files_ui.model.cancel_navigation();
+        } else if self.files_ui.model.pending_navigation().is_some() {
+            return;
         }
-        // Submitting a path supersedes the initial load. With no accepted tree
-        // to return to, request it again unless newer navigation is pending.
-        if let Some(root) = self.files_ui.interrupted_root.take()
+        if let Some(source) = submission.deferred_reveal
+            && !self.files_ui.manually_navigated
+            && self.files_ui.source.as_ref() == Some(&source)
+        {
+            self.files_auto_reveal(source, window, cx);
+        } else if let Some(root) = submission.interrupted_root
             && self.files_ui.model.location().is_none()
-            && self.files_ui.model.pending_navigation().is_none()
         {
             self.files_browse(root, false, window, cx);
         }
@@ -379,21 +412,27 @@ impl ReaderView {
         cx: &mut Context<Self>,
     ) {
         self.files_ui.source = Some(source.clone());
-        if external && !self.files_ui.manually_navigated && self.files_ui.path_submission.is_none()
-        {
-            // Establish a useful initial root without enumerating the whole home-to-book chain.
-            let parent = source
-                .parent()
-                .filter(|path| !path.as_os_str().is_empty())
-                .unwrap_or(&source)
-                .to_path_buf();
-            self.files_browse(parent, false, window, cx);
-            self.files_ui.reveal_target = Some(source);
-            self.files_ui.auto_reveal = true;
-            self.files_ui.focus_reveal = false;
-        } else {
-            cx.notify();
+        if external && !self.files_ui.manually_navigated {
+            if let Some(submission) = &mut self.files_ui.path_submission {
+                submission.deferred_reveal = Some(source);
+            } else {
+                self.files_auto_reveal(source, window, cx);
+            }
         }
+        cx.notify();
+    }
+
+    fn files_auto_reveal(&mut self, source: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // Establish a useful initial root without enumerating the whole home-to-book chain.
+        let parent = source
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(&source)
+            .to_path_buf();
+        self.files_browse(parent, false, window, cx);
+        self.files_ui.reveal_target = Some(source);
+        self.files_ui.auto_reveal = true;
+        self.files_ui.focus_reveal = false;
     }
 
     pub(super) fn files_locate(

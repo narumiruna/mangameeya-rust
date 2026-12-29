@@ -737,6 +737,92 @@ fn canceling_a_submitted_path_during_startup_restores_the_initial_folder(cx: &mu
 }
 
 #[gpui_kit::test]
+fn canceling_a_path_resumes_the_current_external_book_reveal(cx: &mut TestAppContext) {
+    let fixture = files_fixture(cx);
+    pump(&fixture, cx);
+    let initial = book(&fixture, "initial", 1).canonicalize().unwrap();
+    let folder = book(&fixture, "external", 2).canonicalize().unwrap();
+    let source = folder.join(".hidden.png");
+    std::fs::copy(folder.join("2.png"), &source).unwrap();
+    let typed = book(&fixture, "typed", 1).canonicalize().unwrap();
+    cx.update_window(fixture.window, |_, window, cx| {
+        start_initial_load(&fixture, &initial, window, cx);
+        fixture.view.update(cx, |view, cx| {
+            view.files_after_open(source.clone(), true, window, cx);
+        });
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.pending_navigation(),
+            Some(folder.as_path())
+        );
+        window.input(&typed.to_string_lossy(), cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.pending_navigation(),
+            Some(typed.as_path())
+        );
+        window.press("escape", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        let ui = &fixture.view.read(cx).files_ui;
+        assert_eq!(ui.model.location(), Some(folder.as_path()));
+        assert_eq!(ui.model.selected(), Some(source.as_path()));
+        assert_eq!(ui.model.focused(), Some(source.as_path()));
+        assert!(ui.model.show_hidden());
+        assert!(window.find(entry_id(&source)).visible());
+        assert!(!ui.manually_navigated);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_newer_external_book_replaces_the_reveal_paused_by_a_path_submission(cx: &mut TestAppContext) {
+    let fixture = files_fixture(cx);
+    pump(&fixture, cx);
+    let first = book(&fixture, "first", 1)
+        .canonicalize()
+        .unwrap()
+        .join("1.png");
+    let second = book(&fixture, "second", 2)
+        .canonicalize()
+        .unwrap()
+        .join("2.png");
+    let typed = book(&fixture, "typed", 1).canonicalize().unwrap();
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.files_after_open(first, true, window, cx);
+        });
+        window.render_frame(cx);
+        window.click("files-edit-path", cx);
+        window.input(&typed.to_string_lossy(), cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.files_cancel_reveal(cx);
+            view.files_after_open(second.clone(), true, window, cx);
+            assert_eq!(
+                view.files_ui.model.pending_navigation(),
+                Some(typed.as_path())
+            );
+        });
+        window.press("escape", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(view.files_ui.model.location(), second.parent());
+        assert_eq!(view.files_ui.model.selected(), Some(second.as_path()));
+        assert!(!view.files_ui.manually_navigated);
+    });
+}
+
+#[gpui_kit::test]
 fn initial_directory_completion_keeps_the_path_draft_and_its_focus(cx: &mut TestAppContext) {
     let fixture = files_fixture(cx);
     pump(&fixture, cx);
