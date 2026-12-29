@@ -699,6 +699,37 @@ fn escape_cancels_only_navigation_submitted_by_the_path_editor(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn canceling_a_submitted_path_during_startup_restores_the_initial_folder(cx: &mut TestAppContext) {
+    let fixture = files_fixture(cx);
+    pump(&fixture, cx);
+    let initial = book(&fixture, "initial", 1).canonicalize().unwrap();
+    let target = book(&fixture, "typed", 1).canonicalize().unwrap();
+    cx.update_window(fixture.window, |_, window, cx| {
+        start_initial_load(&fixture, &initial, window, cx);
+        window.input(&target.to_string_lossy(), cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.pending_navigation(),
+            Some(target.as_path())
+        );
+        window.press("escape", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        let model = &fixture.view.read(cx).files_ui.model;
+        assert_eq!(model.location(), Some(initial.as_path()));
+        assert!(model.pending_navigation().is_none());
+        assert!(window.find(entry_id(&initial.join("1.png"))).visible());
+        assert!(window.try_find("files-empty").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn initial_directory_completion_keeps_the_path_draft_and_its_focus(cx: &mut TestAppContext) {
     let fixture = files_fixture(cx);
     pump(&fixture, cx);

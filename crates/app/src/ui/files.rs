@@ -36,6 +36,7 @@ pub(super) struct FilesUi {
     pub(super) search: Entity<InputState>,
     editing_path: bool,
     path_submission: Option<RequestToken>,
+    interrupted_root: Option<PathBuf>,
     pub(super) source: Option<PathBuf>,
     pub(super) manually_navigated: bool,
     last_navigation: Option<PathBuf>,
@@ -67,6 +68,7 @@ impl FilesUi {
             search,
             editing_path: false,
             path_submission: None,
+            interrupted_root: None,
             source: None,
             manually_navigated: false,
             last_navigation: None,
@@ -75,15 +77,6 @@ impl FilesUi {
             auto_reveal: false,
             rendered: Rc::default(),
             _subscriptions: vec![subscription],
-        }
-    }
-
-    // Editing a draft must not cancel an initial load or a newer tree navigation.
-    fn cancel_path_submission(&mut self) {
-        if let Some(token) = self.path_submission.take()
-            && self.model.is_navigation_request(token)
-        {
-            self.model.cancel_navigation();
         }
     }
 }
@@ -112,6 +105,8 @@ impl ReaderView {
     }
 
     pub(super) fn files_close(&mut self, cx: &mut Context<Self>) {
+        self.files_ui.path_submission = None;
+        self.files_ui.interrupted_root = None;
         self.files_ui.source = None;
         self.files_ui.reveal_target = None;
         self.files_ui.auto_reveal = false;
@@ -174,6 +169,7 @@ impl ReaderView {
         if location_changed {
             self.files_ui.editing_path = false;
             self.files_ui.path_submission = None;
+            self.files_ui.interrupted_root = None;
             if self.path_input.read(cx).focus_handle(cx).is_focused(window) {
                 self.files_ui.focus.focus(window, cx);
             }
@@ -313,6 +309,24 @@ impl ReaderView {
         self.files_schedule(window, cx);
     }
 
+    fn files_cancel_path_submission(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(token) = self.files_ui.path_submission.take() else {
+            return;
+        };
+        if self.files_ui.model.is_navigation_request(token) {
+            self.files_ui.model.cancel_navigation();
+        }
+        // Submitting a path supersedes the initial load. With no accepted tree
+        // to return to, request it again unless newer navigation is pending.
+        if let Some(root) = self.files_ui.interrupted_root.take()
+            && self.files_ui.model.location().is_none()
+            && self.files_ui.model.pending_navigation().is_none()
+        {
+            self.files_ui.manually_navigated = false;
+            self.files_browse(root, false, window, cx);
+        }
+    }
+
     pub(super) fn files_path_event(
         &mut self,
         input: &Entity<InputState>,
@@ -332,15 +346,19 @@ impl ReaderView {
                     .filter(|path| display_path(path) == value.as_ref())
                     .map(Path::to_path_buf)
                     .unwrap_or_else(|| PathBuf::from(value.as_ref()));
+                if !self.files_ui.manually_navigated && self.files_ui.model.location().is_none() {
+                    self.files_ui.interrupted_root = self.files_ui.last_navigation.clone();
+                }
                 self.files_browse(target, true, window, cx);
                 self.files_ui.path_submission = self.files_ui.model.navigation_token();
             }
-            InputEvent::Change => self.files_ui.cancel_path_submission(),
+            InputEvent::Change => self.files_cancel_path_submission(window, cx),
             InputEvent::Blur
                 if window.is_window_active()
                     && self.files_ui.editing_path
                     && self.files_ui.model.pending_navigation().is_none() =>
             {
+                self.files_cancel_path_submission(window, cx);
                 self.files_sync_inputs(true, window, cx);
                 cx.notify();
             }
@@ -609,8 +627,10 @@ impl ReaderView {
             .contains_focused(window, cx);
         if path_focused || search_focused {
             if path_focused && key == "escape" {
-                self.files_ui.cancel_path_submission();
-                self.files_ui.model.clear_error();
+                self.files_cancel_path_submission(window, cx);
+                if self.files_ui.model.location().is_some() {
+                    self.files_ui.model.clear_error();
+                }
                 self.files_sync_inputs(true, window, cx);
                 cx.notify();
                 cx.stop_propagation();

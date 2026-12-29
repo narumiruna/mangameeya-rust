@@ -68,7 +68,8 @@ pub(super) fn compact(
             i
         };
         // Prefer a single gap when the prefix already distinguishes both neighbors.
-        let prefix = expand_right(latest_start + 1);
+        let issue = volume_and_edition(&name[..stem], start, latest_start);
+        let prefix = issue.map_or_else(|| expand_right(latest_start + 1), |(_, right)| right);
         let needed = prefix + prefix.max(name.len() - stem);
         if needed < name.len() && fits(&balanced(needed)) {
             return longest(name.len(), fits, balanced);
@@ -91,8 +92,10 @@ pub(super) fn compact(
         let extension = name[stem..].concat();
         let full = [(from, stem), (from, expand_right(end)), (start, end)];
         let anchors = [(from, to), (start, second + 1)];
-        for (left, right) in full
+        for (left, right) in issue
             .into_iter()
+            .flat_map(|(left, right)| [(left, stem), (left, right)])
+            .chain(full)
             .chain(anchors.into_iter().filter(|_| second + 1 < end))
         {
             let suffix = if right < stem { "…" } else { "" };
@@ -196,6 +199,29 @@ fn difference(name: &[&str], stem: usize, other: &str) -> Option<(usize, usize)>
     (start > 0 && start < stem).then(|| (start, end.clamp(start + 1, stem)))
 }
 
+// If either half of "第03卷 [初版]" changes, keep the pair together when it fits.
+fn volume_and_edition(stem: &[&str], first: usize, last: usize) -> Option<(usize, usize)> {
+    let close = last + stem[last..].iter().position(|g| matches!(*g, "]" | "】"))?;
+    let open = stem[..close]
+        .iter()
+        .rposition(|g| matches!(*g, "[" | "【"))?;
+    let mut left = stem[..open].iter().rposition(|g| !g.trim().is_empty())? + 1;
+    if matches!(stem[left - 1], "卷" | "巻" | "集") {
+        left -= 1;
+    }
+    let digits_end = left;
+    while left > 0 && stem[left - 1].starts_with(char::is_numeric) {
+        left -= 1;
+    }
+    if left == digits_end {
+        return None;
+    }
+    if left > 0 && stem[left - 1] == "第" {
+        left -= 1;
+    }
+    (left <= first).then_some((left, close + 1))
+}
+
 fn marker(part: &str, markers: &[&str]) -> bool {
     part.trim().is_empty() || part.starts_with(char::is_numeric) || markers.contains(&part)
 }
@@ -259,8 +285,19 @@ mod tests {
                 "[水色社] 夜行列車與海岸小鎮的四季紀行 {issue} [特裝版・全彩附錄・繁體中文版].zip"
             ))
         });
-        let label = compact(&rows, 1, 20., width);
-        assert_eq!(label, "[水色社]…第03卷 [修訂]….zip");
+        for (i, issue) in ["第03卷 [初版]", "第03卷 [修訂]", "第04卷 [修訂]"]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                compact(&rows, i, 20., width),
+                format!("[水色社]…{issue}….zip")
+            );
+        }
+        for (i, edition) in ["初版", "修訂"].into_iter().enumerate() {
+            let label = compact(&rows[..2], i, 20., width);
+            assert_eq!(label, format!("[水色社]…第03卷 [{edition}]….zip"));
+        }
         assert!(compact(&rows, 0, 14., width).contains("[初版]"));
         assert!(compact(&rows, 2, 10., width).contains("第04卷"));
         assert!(compact(&rows, 2, 7., width).contains('4'));
