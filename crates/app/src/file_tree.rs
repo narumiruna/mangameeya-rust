@@ -366,10 +366,12 @@ impl FileTree {
         }
     }
 
+    pub(crate) fn navigation_token(&self) -> Option<RequestToken> {
+        self.navigation.as_ref().map(|request| request.token)
+    }
+
     pub(crate) fn is_navigation_request(&self, token: RequestToken) -> bool {
-        self.navigation
-            .as_ref()
-            .is_some_and(|request| request.token == token)
+        self.navigation_token() == Some(token)
     }
 
     pub(crate) fn pending_navigation(&self) -> Option<&Path> {

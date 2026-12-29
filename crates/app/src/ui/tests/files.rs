@@ -644,6 +644,60 @@ fn history_restores_query_selection_and_exact_scroll_anchor(cx: &mut TestAppCont
     .unwrap();
 }
 
+fn start_initial_load(fixture: &Fixture, initial: &Path, window: &mut Window, cx: &mut App) {
+    fixture.view.update(cx, |view, cx| {
+        view.files_ui.model = FileTree::new();
+        view.path_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        view.files_browse(initial.to_path_buf(), false, window, cx);
+    });
+    window.render_frame(cx);
+    window.click("path-input", cx);
+}
+
+#[gpui_kit::test]
+fn escape_cancels_only_navigation_submitted_by_the_path_editor(cx: &mut TestAppContext) {
+    let fixture = files_fixture(cx);
+    pump(&fixture, cx);
+    let initial = book(&fixture, "initial", 1).canonicalize().unwrap();
+    let target = book(&fixture, "typed", 1).canonicalize().unwrap();
+    cx.update_window(fixture.window, |_, window, cx| {
+        start_initial_load(&fixture, &initial, window, cx);
+        window.input("unsubmitted", cx);
+        window.press("escape", cx);
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.pending_navigation(),
+            Some(initial.as_path())
+        );
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.location(),
+            Some(initial.as_path())
+        );
+        window.click("files-edit-path", cx);
+        window.input(&target.to_string_lossy(), cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    // Deliver the Enter subscription, but do not pump the directory worker yet.
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(
+            fixture.view.read(cx).files_ui.model.pending_navigation(),
+            Some(target.as_path())
+        );
+        window.press("escape", cx);
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(view.files_ui.model.location(), Some(initial.as_path()));
+        assert!(view.files_ui.model.pending_navigation().is_none());
+    });
+}
+
 #[gpui_kit::test]
 fn initial_directory_completion_keeps_the_path_draft_and_its_focus(cx: &mut TestAppContext) {
     let fixture = files_fixture(cx);
@@ -652,14 +706,7 @@ fn initial_directory_completion_keeps_the_path_draft_and_its_focus(cx: &mut Test
     let target = book(&fixture, "typed", 1).canonicalize().unwrap();
     let draft = target.to_string_lossy();
     cx.update_window(fixture.window, |_, window, cx| {
-        fixture.view.update(cx, |view, cx| {
-            view.files_ui.model = FileTree::new();
-            view.path_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-            view.files_browse(initial.clone(), false, window, cx);
-        });
-        window.render_frame(cx);
-        window.click("path-input", cx);
+        start_initial_load(&fixture, &initial, window, cx);
         window.input(&draft, cx);
     })
     .unwrap();
@@ -1193,17 +1240,16 @@ fn ten_thousand_native_rows_render_only_viewport_and_end_reveals_last_entry(
             Some(format!("Start at {selected}").as_str())
         );
         let button_id = gpui_kit::ElementId::from("files-read-selected");
+        let labels = gpui_kit::base::test_support::texts(window)
+            .iter()
+            .filter(|text| text.path().contains(&button_id) && text.visible())
+            .map(|text| text.text().to_string())
+            .collect::<Vec<_>>();
         assert!(
-            gpui_kit::base::test_support::texts(window)
-                .iter()
-                .any(|text| {
-                    text.path().contains(&button_id)
-                        && text.visible()
-                        && text.text().starts_with("Start at ")
-                        && text.text().contains("修訂")
-                        && text.text().ends_with(".png")
-                }),
-            "the button must still identify an off-screen selection"
+            labels.iter().any(|text| {
+                text.starts_with("Start at ") && text.contains("修訂") && text.ends_with(".png")
+            }),
+            "the button must still identify an off-screen selection: {labels:?}"
         );
         for index in [0, 100, 1000, 5000] {
             assert!(
