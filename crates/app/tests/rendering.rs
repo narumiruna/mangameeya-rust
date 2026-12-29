@@ -1400,7 +1400,9 @@ fn capture_files_states(cx: &mut HeadlessAppContext, temporary: &Path, source_fo
     std::fs::create_dir(&root).unwrap();
     let source = root.join("1.png");
     std::fs::copy(source_folder.join("2.png"), &source).unwrap();
-    let long_name = format!("長い名前-漫畫-{}-10.png", "readable-name-".repeat(10));
+    let series = format!("長い名前-漫畫-{}", "readable-name-".repeat(10));
+    let long_name = format!("{series}-10 [修訂] [繁中].png");
+    std::fs::copy(&source, root.join(format!("{series}-10 [初版] [繁中].png"))).unwrap();
     std::fs::copy(source_folder.join("1.png"), root.join(&long_name)).unwrap();
     let a = root.join("folder2");
     let b = root.join("folder10");
@@ -1487,16 +1489,23 @@ fn capture_files_states(cx: &mut HeadlessAppContext, temporary: &Path, source_fo
                         assert_eq!(tree.role(), Some(gpui_kit::Role::Tree));
                         assert_eq!(tree.label(), Some(language.text(Text::FilesTree)));
                         assert!(contains_bounds(panel, tree.bounds()));
+                        assert!(window.try_find("sidebar-heading").is_none());
+                        assert!(window.try_find("sidebar-book-title").is_none());
+                        assert!(
+                            tree.bounds().size.height >= px(7. * 32.),
+                            "Files needs seven complete rows at minimum height"
+                        );
                         let controls = [
                             "files-back",
                             "files-parent",
                             "files-locate",
                             "files-hidden",
-                            "path-input",
+                            "files-more",
+                            "files-ancestors",
+                            "files-current-folder",
+                            "files-edit-path",
                             "files-search",
-                            "files-search-hint",
                             "files-read-selected",
-                            "files-read-folder",
                         ];
                         for (index, id) in controls.iter().enumerate() {
                             let control = window.find(*id);
@@ -1525,9 +1534,9 @@ fn capture_files_states(cx: &mut HeadlessAppContext, temporary: &Path, source_fo
                             ("files-parent", Text::ParentFolder),
                             ("files-locate", Text::FilesLocate),
                             ("files-hidden", Text::FilesHidden),
-                            ("files-search", Text::FilesSearchLoaded),
-                            ("files-read-selected", Text::FilesReadSelected),
-                            ("files-read-folder", Text::FilesReadFolder),
+                            ("files-more", Text::FilesMore),
+                            ("files-edit-path", Text::FilesEditPath),
+                            ("files-search", Text::FilesFilterScope),
                         ] {
                             assert_eq!(
                                 window.find(id).label(),
@@ -1539,8 +1548,23 @@ fn capture_files_states(cx: &mut HeadlessAppContext, temporary: &Path, source_fo
                             window.find("files-search-hint").label(),
                             Some(language.text(Text::FilesSearchHint))
                         );
+                        let search = window.find("files-search");
+                        assert_eq!(
+                            search.placeholder(),
+                            Some(language.text(Text::FilesSearchLoaded))
+                        );
+                        assert!(contains_bounds(
+                            search.bounds(),
+                            window.find("files-search-hint").bounds()
+                        ));
                         assert_ne!(window.find("files-read-selected").disabled(), Some(true));
-                        assert_ne!(window.find("files-read-folder").disabled(), Some(true));
+                        let label =
+                            language.format(Text::FilesStartAt, &[("name", "1.png".into())]);
+                        assert_eq!(
+                            window.find("files-read-selected").label(),
+                            Some(label.as_str())
+                        );
+                        assert!(window.find("files-selection-check").visible());
                         let active = window.find(entry(&source));
                         assert!(
                             active.visible() && contains_bounds(tree.bounds(), active.bounds()),
@@ -1586,8 +1610,7 @@ fn capture_files_states(cx: &mut HeadlessAppContext, temporary: &Path, source_fo
                         assert!(contains_bounds(window.find("files-tree").bounds(), first));
                     })
                     .unwrap();
-                    // At 800x540 the tree can show two rows. Reveal the second
-                    // sibling through the composite keyboard focus as well.
+                    // Move past the first folder's child to its sibling.
                     cx.update_window(reader, |_, window, cx| {
                         window.press("down", cx);
                         window.press("down", cx);
@@ -1603,6 +1626,19 @@ fn capture_files_states(cx: &mut HeadlessAppContext, temporary: &Path, source_fo
                     settle(cx, reader);
                     cx.update_window(reader, |_, window, _| {
                         let long = window.find(entry(&root.join(&long_name)));
+                        let tree = gpui_kit::ElementId::from("files-tree");
+                        let texts = gpui_kit::base::test_support::texts(window);
+                        for edition in ["初版", "修訂"] {
+                            assert!(
+                                texts.iter().any(|text| {
+                                    text.path().contains(&tree)
+                                        && text.visible()
+                                        && text.text().contains(edition)
+                                        && text.text().ends_with(".png")
+                                }),
+                                "compact labels must distinguish {edition} at {sidebar_width}px"
+                            );
+                        }
                         assert_eq!(
                             long.label(),
                             Some(long_name.as_str()),

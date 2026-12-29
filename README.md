@@ -91,15 +91,22 @@ Old bookmarks remain readable. They keep numeric behavior until you set them aga
 
 ### Files sidebar
 
-The **File** tab has an expandable folder tree, independent of the central browser. Click a disclosure arrow to expand or collapse a folder; click its name to navigate the sidebar. A single book click selects it without changing the reader. Double-click a book, press `Enter` on its row, or use **Read selection** to read it. A selection hidden by filtering or collapse cannot be read with that button. **Read this folder** opens the current folder's images using the existing **Include subfolders** preference; it does not combine child archives into one book.
+The **File** tab shares a compact header with the other tabs and the collapse button. Browsing the tree leaves the central browser, reader, and slideshow unchanged. A **Reading** marker identifies the open book. Its title appears in the status bar, not in a sidebar footer.
 
-- The tree has one root. **Parent** selects the parent within the tree or changes the root when moving above it. At a filesystem root, Parent is disabled. **Back** restores the previous sidebar location, selection, search, and scroll position, for up to 32 previous locations.
-- **Locate current book** clears the search, loads and expands the source's ancestors, and focuses its row. For a source outside the tree, its containing folder becomes the root. If hidden items are needed, Locate shows them and reports the change.
-- **Search loaded folders** filters only folders already loaded, including collapsed branches. It does not scan the disk or load unvisited folders. Matching ancestor chains expand temporarily; clearing the search restores normal expansion.
-- **Show hidden items** includes dot-prefixed entries and, on Windows, entries with Hidden or System attributes. This toggle affects only the sidebar and lasts only for the session. Expansion, navigation, selection, and search are also session-only; central-browser filtering is unchanged.
-- The location field shows an ordinary folder path, including Windows drive and UNC paths without an internal verbatim prefix. Edit the path and press `Enter` to navigate; `Escape` cancels changes. Invalid paths keep the previous location and reader. Long-name tooltips show full paths.
+- Click an arrow to expand or collapse a folder. Guides connect items across open branches. Click a folder name to browse it. The tree highlights the current folder.
+- Click a file once to select it (check mark). The outline shows keyboard focus. Double-click a file or press `Enter` on the focused row to open it.
+- The bottom button acts on the **selected file**, not the focused row. **Read 02.zip** opens the archive. **Start at 03.png** opens its folder at that image. The button requires a visible selection. Filtering out the file or collapsing its branch disables it.
+- To read the current folder’s images, choose **More → Read images in this folder** when available. This follows **Include subfolders** and never combines archives.
 
-With focus in the Files tree, `↑`/`↓` and `Home`/`End` move between visible rows. `Enter` reads a book or navigates a folder. `→` expands a folder or enters its children; it does nothing on files. `←` collapses a folder or focuses its parent. Search-expanded branches stay expanded until the query is cleared. `Backspace` and `Alt+↑` move to the parent only in non-editable Files controls. Inputs keep normal text editing. These shortcuts do not change reader or central-browser shortcuts. Sidebar navigation does not pause the slideshow or replace the central canvas; the central `Backspace` workflow below is unchanged.
+Click an ancestor in the breadcrumb path, or use **⋯** for omitted folders. Choose **Edit folder path** to type a path (including Windows drive or UNC paths). Press `Enter` to go or `Escape` to cancel. If the path is invalid, correct it and retry without losing your place.
+
+- The tree has one root. **Parent** selects the parent within the tree or changes the root when moving above it. At a filesystem root, Parent is disabled. **Back** restores the previous sidebar location, selection, filter, and scroll position, for up to 32 previous locations.
+- **Locate current book** clears the filter, loads and expands the source's ancestors, and focuses its row. For a source outside the tree, its containing folder becomes the root. If hidden items are needed, Locate shows them and reports the change.
+- **Filter names** is marked **Loaded only**. It includes loaded entries in collapsed branches but never scans unopened folders. Clear the filter to restore the previous expansion. Navigating to a different folder clears the filter. **Back** restores it.
+- Long names keep the extension and the part that distinguishes similar files. Hover for the full path.
+- The eye icon shows whether hidden items are visible. Click it to toggle dot-prefixed entries and, on Windows, entries with Hidden or System attributes. This setting and the tree state last only for the session.
+
+In the tree, `↑`/`↓` and `Home`/`End` move focus without changing the selection. `Enter` on a folder browses it. `→` expands a folder or moves to its first child. `←` collapses it or focuses its parent. Branches expanded by the filter stay open until you clear it. In the Files sidebar, outside text fields, `Backspace` and `Alt+↑` go to the parent.
 
 ### File browser
 

@@ -267,13 +267,15 @@ impl FileTree {
             .map(|node| &node.entry)
     }
 
-    pub(crate) fn selected_visible_entry(&self) -> Option<&DirectoryEntry> {
+    pub(crate) fn selected_visible_index(&self) -> Option<usize> {
         let path = self.selected()?;
         self.rows
             .iter()
-            .find(|row| row.kind == RowKind::Entry && row.path == path)?
-            .entry
-            .as_ref()
+            .position(|row| row.kind == RowKind::Entry && row.path == path)
+    }
+
+    pub(crate) fn selected_visible_entry(&self) -> Option<&DirectoryEntry> {
+        self.rows[self.selected_visible_index()?].entry.as_ref()
     }
 
     pub(crate) fn select(&mut self, path: &Path) -> bool {
@@ -903,6 +905,7 @@ impl FileTree {
     fn accept_navigation(&mut self, loaded: LoadedDirectory) {
         if self.state.root.is_some() && self.location() != Some(loaded.path.as_path()) {
             self.remember_history();
+            self.state.query.clear();
         }
         let inside = self
             .root()
@@ -1377,6 +1380,7 @@ mod tests {
         tree.complete(request.token, Ok(listing(Path::new("root/a"), vec![])));
         assert_eq!(tree.root(), Some(Path::new("root")));
         assert_eq!(tree.location(), Some(Path::new("root/a")));
+        assert!(tree.query().is_empty());
         assert!(tree.node(Path::new("root/b")).unwrap().expanded);
         assert!(tree.back());
         assert_eq!(tree.location(), Some(Path::new("root")));

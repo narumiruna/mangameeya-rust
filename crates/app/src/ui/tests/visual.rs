@@ -303,7 +303,7 @@ fn panel_tabs_show_translated_labels_at_minimum_widths(cx: &mut TestAppContext) 
         })
         .unwrap();
         pump(&fixture, cx);
-        cx.update_window(fixture.window, |_, window, _| {
+        cx.update_window(fixture.window, |_, window, cx| {
             painted_text(
                 window,
                 "sidebar-heading",
@@ -325,9 +325,85 @@ fn panel_tabs_show_translated_labels_at_minimum_widths(cx: &mut TestAppContext) 
                     "{language:?}: {id} {bounds:?} outside {panel:?}"
                 );
             }
+            window.click("檔案", cx);
+            assert!(window.try_find("sidebar-heading").is_none());
+            assert_eq!(
+                window.find("sidebar-tabs").label(),
+                Some(language.text(Text::ContentNavigation))
+            );
+            assert!(window.try_find("sidebar-book-title").is_none());
+            let collapse = window.find("collapse-sidebar").bounds();
+            assert!(collapse.right() <= window.find("sidebar").bounds().right());
+            let mut right = window.find("sidebar").bounds().left();
+            for (id, label) in [
+                ("檔案", Text::File),
+                ("縮圖", Text::Thumbnails),
+                ("最近開啟", Text::RecentTab),
+            ] {
+                painted_text(window, id, language.text(label));
+                let tab = window.find(id).bounds();
+                assert_eq!(tab.center().y, collapse.center().y);
+                assert!(tab.left() >= right && tab.right() <= collapse.left());
+                right = tab.right();
+            }
+            painted_text(window, "status-reading", language.text(Text::FilesReading));
+            let title = window.find("status-message");
+            assert_eq!(title.label(), Some("panel-tabs"));
+            assert!(window.find("status-reading").bounds().right() <= title.bounds().left());
+            assert!(title.bounds().right() <= window.find("status-navigation").bounds().left());
+            for id in ["最近開啟", "縮圖"] {
+                window.click(id, cx);
+                assert!(window.find("sidebar-heading").visible());
+                assert!(window.find("sidebar-book-title").visible());
+                assert!(window.try_find("status-reading").is_none());
+            }
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+fn files_header_and_reading_prefix_follow_the_current_book_and_status(cx: &mut TestAppContext) {
+    let mut settings = AppSettings::default();
+    settings.preferences.sidebar_mode = SidebarMode::Files;
+    let fixture = fixture_with_settings(cx, settings);
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert!(window.find("sidebar-tabs").visible());
+        for id in ["sidebar-heading", "collapse-sidebar", "status-reading"] {
+            assert!(window.try_find(id).is_none());
+        }
+    })
+    .unwrap();
+    fixture
+        .sender
+        .send(vec![book(&fixture, "comic", 2)])
+        .unwrap();
+    pump(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click("collapse-sidebar", cx);
+        assert!(window.find("expand-sidebar").visible());
+        assert!(window.try_find("status-reading").is_none());
+        window.click("expand-sidebar", cx);
+        window.click("檔案", cx);
+        assert!(window.find("status-reading").visible());
+        window.click("bookmark", cx);
+        assert!(window.try_find("status-reading").is_none());
+        assert_eq!(
+            window.find("status-message").label(),
+            Some("Bookmark: page 1")
+        );
+        fixture
+            .view
+            .update(cx, |view, cx| view.set_error("missing", cx));
+        window.render_frame(cx);
+        assert!(window.try_find("status-reading").is_none());
+        assert_eq!(
+            window.find("status-message").label(),
+            Some("Error: missing")
+        );
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

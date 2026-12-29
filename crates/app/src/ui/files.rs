@@ -1,9 +1,23 @@
 //! Independent, session-only Files sidebar and bounded directory workers.
 
+mod names;
+mod path;
+
 use super::*;
 use crate::file_tree::{FileTree, RowKind, ScrollAnchor, display_path, load_directory};
+use gpui_kit::component::menu::PopupMenuItem;
 
 const ROW_HEIGHT: f32 = 32.;
+const SCROLLBAR_GUTTER: f32 = 12.;
+
+fn text_width(window: &Window, size: f32, text: &str) -> f32 {
+    let run = window.text_style().to_run(text.len());
+    window
+        .text_system()
+        .layout_line(text, px(size), &[run], None)
+        .width
+        .into()
+}
 
 pub(super) fn entry_id(path: &Path) -> SharedString {
     format!("files-entry:{:?}", path.as_os_str()).into()
@@ -18,6 +32,7 @@ pub(super) struct FilesUi {
     pub(super) list: ListState,
     pub(super) focus: FocusHandle,
     pub(super) search: Entity<InputState>,
+    editing_path: bool,
     pub(super) source: Option<PathBuf>,
     pub(super) manually_navigated: bool,
     last_navigation: Option<PathBuf>,
@@ -47,6 +62,7 @@ impl FilesUi {
             list: ListState::new(0, ListAlignment::Top, px(0.)),
             focus: cx.focus_handle(),
             search,
+            editing_path: false,
             source: None,
             manually_navigated: false,
             last_navigation: None,
@@ -143,6 +159,10 @@ impl ReaderView {
         cx: &mut Context<Self>,
     ) {
         if location_changed {
+            self.files_ui.editing_path = false;
+            if self.path_input.read(cx).focus_handle(cx).is_focused(window) {
+                self.files_ui.focus.focus(window, cx);
+            }
             let value = self
                 .files_ui
                 .model
@@ -266,23 +286,46 @@ impl ReaderView {
         self.files_ui.focus_reveal = false;
         self.files_ui.model.request_navigation(path);
         self.files_rebuild(cx);
-        if manual {
+        if manual && !self.path_input.read(cx).focus_handle(cx).is_focused(window) {
             self.files_ui.focus.focus(window, cx);
         }
         self.files_schedule(window, cx);
     }
 
-    pub(super) fn files_submit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.path_input.read(cx).value().to_string();
-        // Unedited display text must not replace a lossless native path.
-        let target = self
-            .files_ui
-            .model
-            .location()
-            .filter(|path| display_path(path) == value)
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from(value));
-        self.files_browse(target, true, window, cx);
+    pub(super) fn files_path_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::PressEnter { .. } => {
+                let value = input.read(cx).value();
+                // Unedited display text must not replace a lossless native path.
+                let target = self
+                    .files_ui
+                    .model
+                    .location()
+                    .filter(|path| display_path(path) == value.as_ref())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from(value.as_ref()));
+                self.files_browse(target, true, window, cx);
+            }
+            InputEvent::Change if self.files_ui.editing_path => {
+                // A slow response for the previous draft must not replace newer input.
+                self.files_ui.model.cancel_navigation();
+            }
+            InputEvent::Blur
+                if window.is_window_active()
+                    && self.files_ui.editing_path
+                    && self.files_ui.model.pending_navigation().is_none() =>
+            {
+                self.files_sync_inputs(true, window, cx);
+                cx.notify();
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn files_after_open(
@@ -411,11 +454,12 @@ impl ReaderView {
         }
     }
 
-    fn files_can_read_folder(&self) -> bool {
-        self.files_ui.model.location().is_some_and(|path| {
-            !self.files_ui.model.is_loading(path)
-                && self.files_ui.model.node_error(path).is_none()
-                && self.files_ui.model.children(path).any(|node| {
+    fn files_readable_folder(&self) -> Option<&Path> {
+        let tree = &self.files_ui.model;
+        tree.location().filter(|path| {
+            !tree.is_loading(path)
+                && tree.node_error(path).is_none()
+                && tree.children(path).any(|node| {
                     node.entry.kind == EntryKind::Image
                         || (self.reader.settings.preferences.recursive_folder
                             && node.entry.is_directory
@@ -424,12 +468,105 @@ impl ReaderView {
         })
     }
 
-    fn files_read_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.files_can_read_folder()
-            && let Some(path) = self.files_ui.model.location().map(Path::to_path_buf)
-        {
-            self.open_path_from(path, OpenSource::Sidebar, window, cx);
-        }
+    fn files_more(&self, folder: &Path, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let language = self.language();
+        let owner = cx.entity().downgrade();
+        let folder = folder.to_path_buf();
+        Button::new("files-more")
+            .when_some(self.developer.reader_picker.as_ref(), |e, picker| {
+                e.relative()
+                    .when(picker.active(), |e| e.block_mouse_except_scroll())
+            })
+            .children(self.developer.marker(
+                "files-more",
+                "More Files actions",
+                "crates/app/src/ui/files.rs::files_more",
+            ))
+            .small()
+            .ghost()
+            .icon(IconName::Ellipsis)
+            .accessibility_label(language.text(Text::FilesMore))
+            .tooltip(language.text(Text::FilesMore))
+            .w(px(28.))
+            .h(px(28.))
+            .dropdown_menu(move |menu, _, _| {
+                let owner = owner.clone();
+                let folder = folder.clone();
+                menu.item(
+                    PopupMenuItem::new(language.text(Text::FilesReadImages)).on_click(
+                        move |_, window, cx| {
+                            _ = owner.update(cx, |view, cx| {
+                                if view.files_readable_folder() == Some(&folder) {
+                                    view.open_path_from(
+                                        folder.clone(),
+                                        OpenSource::Sidebar,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            });
+                        },
+                    ),
+                )
+            })
+    }
+
+    fn files_read_button(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Button {
+        let language = self.language();
+        let tree = &self.files_ui.model;
+        let rows = tree.visible_rows();
+        let button = Button::new("files-read-selected")
+            .when(self.developer.reader_picker.is_some(), |e| {
+                e.relative().block_mouse_except_scroll()
+            })
+            .children(self.developer.marker(
+                "files-read-selected",
+                "Read selected file",
+                "crates/app/src/ui/files.rs::files_read_button",
+            ))
+            .small()
+            .primary()
+            .w_full()
+            .px(px(8.))
+            .h(px(32.));
+        let selected = tree.selected_visible_index().and_then(|index| {
+            rows[index]
+                .entry
+                .as_ref()
+                .filter(|entry| !entry.is_directory)
+                .map(|entry| (index, entry))
+        });
+        let Some((index, entry)) = selected else {
+            let hidden = tree
+                .selected_entry()
+                .is_some_and(|entry| !entry.is_directory);
+            return button.disabled(true).label(language.text(if hidden {
+                Text::FilesSelectVisible
+            } else {
+                Text::FilesSelect
+            }));
+        };
+        let action = if entry.kind == EntryKind::Image {
+            Text::FilesStartAt
+        } else {
+            Text::FilesReadFile
+        };
+        let label = |name| language.format(action, &[("name", name)]);
+        let measure = |text: &str| text_width(window, 13., text);
+        // Panel and button padding, borders and the localized verb surround the name.
+        let available = width - 36. - measure(&label(String::new()));
+        let short: SharedString = label(names::compact(rows, index, available, measure)).into();
+        button
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .child(short.clone().test_text(short)),
+            )
+            .accessibility_label(label(entry.name.clone()))
+            .tooltip(display_path(&entry.entry_path))
+            .on_click(cx.listener(|view, _, window, cx| view.files_read_selected(window, cx)))
     }
 
     fn files_key_down(
@@ -452,8 +589,10 @@ impl ReaderView {
             .contains_focused(window, cx);
         if path_focused || search_focused {
             if path_focused && key == "escape" {
+                self.files_ui.model.cancel_navigation();
+                self.files_ui.model.clear_error();
                 self.files_sync_inputs(true, window, cx);
-                self.files_ui.focus.focus(window, cx);
+                cx.notify();
                 cx.stop_propagation();
             }
             return;
@@ -601,32 +740,57 @@ impl ReaderView {
             .on_click(cx.listener(move |view, _, window, cx| view.files_action(action, window, cx)))
     }
 
-    pub(super) fn render_files(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn render_files(
+        &self,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let language = self.language();
         self.files_ui.rendered.borrow_mut().clear();
         let view = cx.entity().downgrade();
         let search = Input::new(&self.files_ui.search)
             .id("files-search")
-            .aria_label(language.text(Text::FilesSearchLoaded))
-            .small();
-        let search = if let Some(picker) = &self.developer.reader_picker {
-            div()
-                .relative()
-                .block_mouse_except_scroll()
-                .child(picker.mark(super::developer_session::metadata(
-                    "files-search",
-                    "Search loaded files",
-                    "crates/app/src/ui/files.rs::render_files",
-                    crate::developer::TargetKind::Region,
-                )))
-                .child(search)
-                .into_any_element()
-        } else {
-            search.into_any_element()
-        };
+            .aria_label(language.text(Text::FilesFilterScope))
+            .small()
+            .cleanable(true)
+            .suffix(
+                div()
+                    .id("files-search-hint")
+                    .test_support()
+                    .aria_label(language.text(Text::FilesSearchHint))
+                    .flex_none()
+                    .pl_1()
+                    .border_l_1()
+                    .border_color(cx.theme().border)
+                    .text_size(px(11.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(language.text(Text::FilesSearchHint)),
+            );
+        let search = div()
+            .when_some(self.developer.reader_picker.as_ref(), |field, picker| {
+                field
+                    .relative()
+                    .block_mouse_except_scroll()
+                    .child(picker.mark(super::developer_session::metadata(
+                        "files-search",
+                        "Filter loaded files",
+                        "crates/app/src/ui/files.rs::render_files",
+                        crate::developer::TargetKind::Region,
+                    )))
+            })
+            // The suffix and its padding are part of the input's hit area.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| {
+                    view.files_ui.search.focus_handle(cx).focus(window, cx);
+                }),
+            )
+            .child(search);
         let mut controls = div()
             .flex_none()
-            .p_2()
+            .px_2()
+            .py(px(6.))
             .flex()
             .flex_col()
             .gap_1()
@@ -658,51 +822,33 @@ impl ReaderView {
                         FilesAction::Locate,
                         cx,
                     ))
-                    .child(self.files_icon_button(
-                        "files-hidden",
-                        IconName::Eye,
-                        Text::FilesHidden,
-                        true,
-                        FilesAction::Hidden,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .id("files-path-control")
-                    .test_support()
-                    .role(gpui_kit::Role::Group)
-                    .aria_label(language.text(Text::FolderPath))
-                    .aria_description(language.text(Text::FilesPathTip))
-                    .when(self.developer.reader_picker.is_some(), |e| {
-                        e.relative().block_mouse_except_scroll()
-                    })
-                    .children(self.developer.reader_picker.as_ref().map(|picker| {
-                        picker.mark(super::developer_session::metadata(
-                            "files-path",
-                            "Folder path input",
-                            "crates/app/src/ui/files.rs::render_files",
-                            crate::developer::TargetKind::Region,
-                        ))
-                    }))
+                    .child(div().flex_1())
                     .child(
-                        Input::new(&self.path_input)
-                            .id("path-input")
-                            .aria_label(language.text(Text::FolderPath))
-                            .small(),
+                        div()
+                            .flex()
+                            .gap_1()
+                            .pl_1()
+                            .border_l_1()
+                            .border_color(cx.theme().border)
+                            .child(self.files_icon_button(
+                                "files-hidden",
+                                if self.files_ui.model.show_hidden() {
+                                    IconName::Eye
+                                } else {
+                                    IconName::EyeOff
+                                },
+                                Text::FilesHidden,
+                                true,
+                                FilesAction::Hidden,
+                                cx,
+                            ))
+                            .when_some(self.files_readable_folder(), |tools, folder| {
+                                tools.child(self.files_more(folder, cx))
+                            }),
                     ),
             )
-            .child(search)
-            .child(
-                div()
-                    .id("files-search-hint")
-                    .test_support()
-                    .aria_label(language.text(Text::FilesSearchHint))
-                    .text_size(px(10.))
-                    .text_color(cx.theme().muted_foreground)
-                    .truncate()
-                    .child(language.text(Text::FilesSearchHint)),
-            );
+            .child(self.render_files_path(width, cx))
+            .child(search);
         if let Some(error) = self.files_ui.model.error() {
             let target = self.files_ui.last_navigation.clone();
             let locate = self.files_ui.reveal_target.is_some();
@@ -772,8 +918,8 @@ impl ReaderView {
                 ))
             }))
             .child(
-                list(self.files_ui.list.clone(), move |index, _, cx| {
-                    view.update(cx, |view, cx| view.file_tree_row(index, cx))
+                list(self.files_ui.list.clone(), move |index, window, cx| {
+                    view.update(cx, |view, cx| view.file_tree_row(index, width, window, cx))
                         .unwrap_or_else(|_| div().into_any_element())
                 })
                 .size_full(),
@@ -783,7 +929,7 @@ impl ReaderView {
             let text = if self.files_ui.model.pending_navigation().is_some() {
                 Text::FolderLoading
             } else if !self.files_ui.model.query().trim().is_empty() {
-                Text::BrowserNoMatches
+                Text::FilesNoMatches
             } else {
                 Text::BrowserEmpty
             };
@@ -791,6 +937,7 @@ impl ReaderView {
                 div()
                     .id("files-empty")
                     .test_support()
+                    .aria_label(language.text(text))
                     .absolute()
                     .inset_0()
                     .p_3()
@@ -799,11 +946,6 @@ impl ReaderView {
                     .child(language.text(text)),
             );
         }
-        let selected = self
-            .files_ui
-            .model
-            .selected_visible_entry()
-            .is_some_and(|entry| !entry.is_directory);
         div()
             .id("files-panel")
             .test_support()
@@ -839,63 +981,18 @@ impl ReaderView {
                     .p_2()
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        Button::new("files-read-selected")
-                            .when(self.developer.reader_picker.is_some(), |e| {
-                                e.relative().block_mouse_except_scroll()
-                            })
-                            .children(self.developer.marker(
-                                "files-read-selected",
-                                "Read selected file",
-                                "crates/app/src/ui/files.rs::render_files",
-                            ))
-                            .small()
-                            .primary()
-                            .label(language.text(Text::FilesReadSelected))
-                            .tooltip(
-                                self.files_ui
-                                    .model
-                                    .selected_entry()
-                                    .map(|entry| display_path(&entry.entry_path))
-                                    .unwrap_or_else(|| {
-                                        language.text(Text::FilesReadSelected).to_owned()
-                                    }),
-                            )
-                            .w_full()
-                            .h(px(28.))
-                            .disabled(!selected)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.files_read_selected(window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("files-read-folder")
-                            .when(self.developer.reader_picker.is_some(), |e| {
-                                e.relative().block_mouse_except_scroll()
-                            })
-                            .children(self.developer.marker(
-                                "files-read-folder",
-                                "Read current folder",
-                                "crates/app/src/ui/files.rs::render_files",
-                            ))
-                            .small()
-                            .ghost()
-                            .label(language.text(Text::FilesReadFolder))
-                            .w_full()
-                            .h(px(24.))
-                            .disabled(!self.files_can_read_folder())
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.files_read_folder(window, cx)
-                            })),
-                    ),
+                    .child(self.files_read_button(width, window, cx)),
             )
             .into_any_element()
     }
 
-    fn file_tree_row(&self, index: usize, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn file_tree_row(
+        &self,
+        index: usize,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let Some(row) = self.files_ui.model.visible_rows().get(index) else {
             return div().into_any_element();
         };
@@ -986,7 +1083,9 @@ impl ReaderView {
         let directory = entry.is_directory;
         let cycle = row.cycle;
         let selected = self.files_ui.model.selected() == Some(path.as_path());
-        let focused = self.files_ui.model.focused() == Some(path.as_path());
+        let focused = self.files_ui.focus.is_focused(window)
+            && self.files_ui.model.focused() == Some(path.as_path());
+        let location = directory && self.files_ui.model.location() == Some(path.as_path());
         let current = self.files_ui.source.as_deref() == Some(path.as_path());
         let expanded = row.expanded;
         let toggle_path = path.clone();
@@ -1007,7 +1106,7 @@ impl ReaderView {
             .min_w_0()
             .flex()
             .items_center()
-            .pr_1()
+            .pr(px(SCROLLBAR_GUTTER))
             .when(self.developer.reader_picker.is_some(), |e| {
                 e.relative().block_mouse_except_scroll()
             })
@@ -1073,13 +1172,35 @@ impl ReaderView {
                     })),
             );
         } else {
-            content = content.child(div().w(px(22.)).flex_none());
+            content = content.child(div().w(px(22.)).flex_none().flex().justify_center().when(
+                selected,
+                |slot| {
+                    slot.child(
+                        div()
+                            .id("files-selection-check")
+                            .test_support()
+                            .child(Icon::new(IconName::Check).size(px(14.))),
+                    )
+                },
+            ));
         }
         let icon = match entry.kind {
             EntryKind::Folder => IconName::Folder,
             EntryKind::Archive => IconName::FileArchive,
             EntryKind::Image => IconName::FileImage,
         };
+        // Reserve the disclosure slot, icon, spacing and borders before shaping the label.
+        let mut available = width - indent - SCROLLBAR_GUTTER - 58.;
+        if current {
+            available -= text_width(window, 9., language.text(Text::FilesReading)) + 4.;
+        }
+        let name: SharedString = names::compact(
+            self.files_ui.model.visible_rows(),
+            index,
+            available,
+            |text| text_width(window, 12., text),
+        )
+        .into();
         let tip = if cycle {
             format!(
                 "{}\n{}",
@@ -1109,25 +1230,31 @@ impl ReaderView {
                     .flex_1()
                     .min_w_0()
                     .h(px(30.))
-                    .px_1()
+                    .px_0()
                     .accessibility_label(entry.name.clone())
                     .tooltip(tip)
-                    .selected(selected)
+                    .selected(selected || location)
                     .toggled(selected)
-                    .border_l_2()
-                    .border_color(if current {
+                    .border_1()
+                    .border_color(if focused {
                         cx.theme().primary
                     } else {
                         cx.theme().transparent
                     })
-                    .when(focused, |button| {
-                        button.bg(cx.theme().primary.opacity(0.08))
-                    })
+                    .when(location, |button| button.bg(cx.theme().secondary))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_1()
+                            .px_1()
+                            .h_full()
+                            .border_l_2()
+                            .border_color(if current {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().transparent
+                            })
                             .w_full()
                             .min_w_0()
                             .child(
@@ -1153,13 +1280,17 @@ impl ReaderView {
                                     .text_left()
                                     .truncate()
                                     .text_size(px(12.))
-                                    .child(entry.name.clone()),
+                                    .when(location, |label| {
+                                        label.font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    })
+                                    .child(name.clone().test_text(name)),
                             )
                             .when(current, |label| {
                                 label.child(
                                     div()
                                         .id("files-current-marker")
                                         .test_support()
+                                        .aria_label(language.text(Text::FilesReading))
                                         .text_size(px(9.))
                                         .flex_none()
                                         .text_color(cx.theme().primary)

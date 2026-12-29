@@ -36,7 +36,8 @@ fn press(fixture: &Fixture, key: &str, cx: &mut TestAppContext) {
 
 fn replace_input(fixture: &Fixture, id: &str, value: &str, cx: &mut TestAppContext) {
     cx.update_window(fixture.window, |_, window, cx| {
-        window.click(id.to_owned(), cx);
+        window.within(id.to_owned()).click("input-state", cx);
+        assert_eq!(window.find(id.to_owned()).focused(), Some(true));
         window.press(
             if cfg!(target_os = "macos") {
                 "cmd-a"
@@ -158,7 +159,23 @@ fn disclosure_navigation_and_selection_preserve_reader_central_state_and_setting
         assert_eq!(view.files_ui.model.root(), Some(root.as_path()));
         assert!(view.files_ui.model.node(&b).unwrap().expanded);
     });
-    click(&fixture, "files-parent", cx);
+    click(&fixture, entry_id(&a.join("page.png")), cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert_eq!(
+            window.find("files-current-folder").label(),
+            Some(crate::file_tree::display_path(&a).as_str())
+        );
+        assert_eq!(
+            window.find(entry_id(&a.join("page.png"))).checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    click(&fixture, ("files-ancestor", 0usize), cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(view.files_ui.model.location(), Some(root.as_path()));
+        assert!(view.files_ui.model.node(&b).unwrap().expanded);
+    });
     replace_input(&fixture, "files-search", "page", cx);
     click(&fixture, "files-hidden", cx);
     fixture.view.read_with(cx, |view, _| {
@@ -206,6 +223,10 @@ fn selection_requires_explicit_read_and_double_click_opens_native_archive(cx: &m
         .read_with(cx, |view, _| assert!(view.reader.book.is_none()));
     cx.update_window(fixture.window, |_, window, cx| {
         assert_ne!(window.find("files-read-selected").disabled(), Some(true));
+        assert_eq!(
+            window.find("files-read-selected").label(),
+            Some("Start at 2.png")
+        );
         assert!(fixture.view.read(cx).files_ui.focus.is_focused(window));
         window.press("enter", cx);
     })
@@ -230,6 +251,51 @@ fn selection_requires_explicit_read_and_double_click_opens_native_archive(cx: &m
         assert_eq!(view.files_ui.source.as_deref(), Some(zip.as_path()));
     });
     assert_eq!(std::fs::read(zip).unwrap(), bytes);
+}
+
+#[gpui_kit::test]
+fn check_and_named_button_follow_selection_but_enter_reads_the_focused_row(
+    cx: &mut TestAppContext,
+) {
+    let fixture = files_fixture(cx);
+    let root = book(&fixture, "two-targets", 2).canonicalize().unwrap();
+    let zip = archive(&fixture, &root, "夜行列車 02.cbz");
+    browse(&fixture, &root, cx);
+    click(&fixture, entry_id(&zip), cx);
+    press(&fixture, "home", cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        let view = fixture.view.read(cx);
+        assert!(view.reader.book.is_none());
+        assert_eq!(
+            view.files_ui.model.focused(),
+            Some(root.join("1.png").as_path())
+        );
+        assert_eq!(view.files_ui.model.selected(), Some(zip.as_path()));
+        let check = window.find("files-selection-check").bounds();
+        let file = window.find(entry_id(&zip)).bounds();
+        assert!(check.right() <= file.left());
+        assert!((check.center().y - file.center().y).abs() <= px(1.));
+        assert_eq!(
+            window.find("files-read-selected").label(),
+            Some("Read 夜行列車 02.cbz")
+        );
+    })
+    .unwrap();
+    click(&fixture, "files-read-selected", cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(view.files_ui.source.as_deref(), Some(zip.as_path()));
+    });
+    focus_tree(&fixture, cx);
+    press(&fixture, "home", cx);
+    press(&fixture, "down", cx);
+    press(&fixture, "enter", cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.files_ui.source.as_deref(),
+            Some(root.join("2.png").as_path())
+        );
+        assert_eq!(view.reader.current, 1);
+    });
 }
 
 #[gpui_kit::test]
@@ -402,6 +468,12 @@ fn loaded_only_search_locks_expansion_and_collapse_disables_hidden_selection(
             Some(loaded.join("needle.png").as_path())
         );
     });
+    click(&fixture, "files-search-hint", cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert_eq!(window.find("files-search").focused(), Some(true));
+        assert_eq!(window.find("files-search").value(), Some("needle"));
+    })
+    .unwrap();
     replace_input(&fixture, "files-search", "", cx);
     assert_eq!(
         visible(&fixture, cx),
@@ -413,9 +485,30 @@ fn loaded_only_search_locks_expansion_and_collapse_disables_hidden_selection(
     .unwrap();
     replace_input(&fixture, "files-search", "absent", cx);
     cx.update_window(fixture.window, |_, window, _| {
-        assert!(window.find("files-empty").visible())
+        assert_eq!(
+            window.find("files-empty").label(),
+            Some(Language::English.text(Text::FilesNoMatches))
+        );
+        assert_eq!(
+            window.find("files-read-selected").label(),
+            Some("Select a file in the list")
+        );
+        assert_eq!(window.find("files-read-selected").disabled(), Some(true));
+        assert!(window.find("files-search-hint").visible());
     })
     .unwrap();
+    click(&fixture, "clean", cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert!(view.files_ui.model.query().is_empty());
+        assert!(
+            !view
+                .files_ui
+                .model
+                .node(&root.join("unloaded"))
+                .unwrap()
+                .loaded
+        );
+    });
 }
 
 #[gpui_kit::test]
@@ -473,12 +566,14 @@ fn composite_keyboard_focus_moves_rows_without_reader_or_input_shortcuts(cx: &mu
         assert_eq!(window.find("files-search").focused(), Some(true));
     })
     .unwrap();
+    click(&fixture, "files-edit-path", cx);
     replace_input(&fixture, "path-input", "discard-this-draft", cx);
     press(&fixture, "backspace", cx);
     press(&fixture, "escape", cx);
     cx.update_window(fixture.window, |_, window, cx| {
+        assert!(window.try_find("path-input").is_none());
         assert_eq!(
-            window.find("path-input").value(),
+            window.find("files-current-folder").label(),
             Some(crate::file_tree::display_path(&root).as_str())
         );
         assert!(fixture.view.read(cx).files_ui.focus.is_focused(window));
@@ -525,6 +620,10 @@ fn history_restores_query_selection_and_exact_scroll_anchor(cx: &mut TestAppCont
         .read_with(cx, |view, _| view.files_ui.list.logical_scroll_top());
     assert_eq!((before.item_ix, before.offset_in_item), (45, px(7.)));
     browse(&fixture, &child, cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert_eq!(window.find("files-search").value(), Some(""));
+    })
+    .unwrap();
     click(&fixture, "files-back", cx);
     fixture.view.read_with(cx, |view, _| {
         assert_eq!(view.files_ui.model.location(), Some(root.as_path()));
@@ -546,6 +645,51 @@ fn history_restores_query_selection_and_exact_scroll_anchor(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn breadcrumbs_reach_hidden_ancestors_and_discard_unsubmitted_edits(cx: &mut TestAppContext) {
+    let fixture = files_fixture(cx);
+    let root = book(&fixture, "深い階層", 1).canonicalize().unwrap();
+    let deep = root.join("a/b/c");
+    std::fs::create_dir_all(&deep).unwrap();
+    browse(&fixture, &deep, cx);
+    cx.update_window(fixture.window, |_, window, _| window.activate_window())
+        .unwrap();
+    pump(&fixture, cx);
+    click(&fixture, "files-current-folder", cx);
+    replace_input(&fixture, "path-input", "abandoned", cx);
+    click(&fixture, "files-search", cx);
+    cx.update_window(fixture.window, |_, window, _| {
+        assert_eq!(window.find("files-search").focused(), Some(true));
+        assert!(window.try_find("path-input").is_none());
+    })
+    .unwrap();
+    click(&fixture, "files-edit-path", cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert_eq!(
+            window.find("path-input").value(),
+            Some(crate::file_tree::display_path(&deep).as_str())
+        );
+        window.press("escape", cx);
+        window.click("files-ancestors", cx);
+        reader_menu::click_item(
+            window,
+            "popup-menu",
+            &crate::file_tree::display_path(&root),
+            cx,
+        );
+    })
+    .unwrap();
+    pump(&fixture, cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(view.files_ui.model.location(), Some(root.as_path()));
+        assert!(view.reader.book.is_none());
+    });
+    click(&fixture, "files-back", cx);
+    fixture.view.read_with(cx, |view, _| {
+        assert_eq!(view.files_ui.model.location(), Some(deep.as_path()));
+    });
+}
+
+#[gpui_kit::test]
 fn invalid_navigation_retains_tree_and_retry_accepts_newly_created_unicode_folder(
     cx: &mut TestAppContext,
 ) {
@@ -556,7 +700,9 @@ fn invalid_navigation_retains_tree_and_retry_accepts_newly_created_unicode_folde
     browse(&fixture, &root, cx);
     click(&fixture, entry_id(&root.join("2.png")), cx);
     let target = root.join("新しい-漫畫");
-    browse(&fixture, &target, cx);
+    click(&fixture, "files-edit-path", cx);
+    replace_input(&fixture, "path-input", &target.to_string_lossy(), cx);
+    press(&fixture, "enter", cx);
     fixture.view.read_with(cx, |view, _| {
         assert!(view.files_ui.model.error().is_some());
         assert_eq!(view.files_ui.model.location(), Some(root.as_path()));
@@ -566,6 +712,10 @@ fn invalid_navigation_retains_tree_and_retry_accepts_newly_created_unicode_folde
         );
     });
     cx.update_window(fixture.window, |_, window, _| {
+        assert_eq!(
+            window.find("path-input").value(),
+            Some(target.to_string_lossy().as_ref())
+        );
         assert!(window.find("files-navigation-error").visible());
         assert_ne!(window.find("files-retry-navigation").disabled(), Some(true));
     })
@@ -579,7 +729,8 @@ fn invalid_navigation_retains_tree_and_retry_accepts_newly_created_unicode_folde
     cx.update_window(fixture.window, |_, window, _| {
         assert!(window.try_find("files-navigation-error").is_none());
         assert_eq!(window.find("files-read-selected").disabled(), Some(true));
-        assert_eq!(window.find("files-read-folder").disabled(), Some(true));
+        assert!(window.try_find("files-more").is_none());
+        assert!(window.try_find("path-input").is_none());
     })
     .unwrap();
 }
@@ -808,6 +959,7 @@ fn review_hidden_path_input_exposes_contents_without_changing_reader_or_settings
     let source_bytes = std::fs::read(reading.join("2.png")).unwrap();
     for destination in [&hidden, &nested] {
         let path = crate::file_tree::display_path(destination);
+        click(&fixture, "files-edit-path", cx);
         replace_input(&fixture, "path-input", &path, cx);
         press(&fixture, "enter", cx);
         fixture.view.read_with(cx, |view, _| {
@@ -825,7 +977,10 @@ fn review_hidden_path_input_exposes_contents_without_changing_reader_or_settings
         assert!(rows.contains(&destination.join("page.png")));
         assert!(!rows.contains(&destination.join(".private.png")));
         cx.update_window(fixture.window, |_, window, _| {
-            assert_eq!(window.find("path-input").value(), Some(path.as_str()));
+            assert_eq!(
+                window.find("files-current-folder").label(),
+                Some(path.as_str())
+            );
             assert_ne!(window.find("files-hidden").checked(), Some(true));
             assert!(
                 window
@@ -902,7 +1057,15 @@ fn read_folder_uses_recursive_image_policy_and_never_combines_archives(cx: &mut 
             cx.notify();
         });
         render_windows(&fixture, cx);
-        click(&fixture, "files-read-folder", cx);
+        click(&fixture, "files-more", cx);
+        press(&fixture, "escape", cx);
+        cx.update_window(fixture.window, |_, window, cx| {
+            assert!(window.try_find("popup-menu").is_none());
+            window.click("files-more", cx);
+            reader_menu::click_item(window, "popup-menu", "Read images in this folder", cx);
+        })
+        .unwrap();
+        pump(&fixture, cx);
         fixture.view.read_with(cx, |view, _| {
             assert_eq!(view.page_count(), count);
             assert_eq!(view.reader.book.as_ref().unwrap().path, root);
@@ -918,9 +1081,8 @@ fn read_folder_uses_recursive_image_policy_and_never_combines_archives(cx: &mut 
     .unwrap();
     browse(&fixture, &archives_only, cx);
     cx.update_window(fixture.window, |_, window, _| {
-        assert_eq!(
-            window.find("files-read-folder").disabled(),
-            Some(true),
+        assert!(
+            window.try_find("files-more").is_none(),
             "archives must remain separate books"
         );
     })
@@ -936,10 +1098,17 @@ fn ten_thousand_native_rows_render_only_viewport_and_end_reveals_last_entry(
     let root = book(&fixture, "virtual", 1).canonicalize().unwrap();
     let mut loaded = load_directory(&root).unwrap();
     let template = loaded.entries.pop().unwrap();
+    let edition =
+        |suffix: &str| format!("comic-00001-{} [{suffix}] [繁中].png", "夜行列車".repeat(8));
+    let selected = edition("修訂");
     loaded.entries = (0..10_000)
         .map(|index| {
             let mut item = template.clone();
-            item.entry.name = format!("comic-{index:05}.png");
+            item.entry.name = match index {
+                1 => selected.clone(),
+                2 => edition("初版"),
+                _ => format!("comic-{index:05}.png"),
+            };
             item.entry.entry_path = root.join(&item.entry.name);
             item.entry.path = item.entry.entry_path.clone();
             item
@@ -954,7 +1123,7 @@ fn ten_thousand_native_rows_render_only_viewport_and_end_reveals_last_entry(
         view.files_rebuild(cx);
     });
     render_windows(&fixture, cx);
-    focus_tree(&fixture, cx);
+    click(&fixture, entry_id(&root.join(&selected)), cx);
     press(&fixture, "end", cx);
     fixture.view.read_with(cx, |view, _| {
         assert_eq!(view.files_ui.model.visible_rows().len(), 10_000);
@@ -976,6 +1145,25 @@ fn ten_thousand_native_rows_render_only_viewport_and_end_reveals_last_entry(
             window
                 .find(entry_id(&root.join("comic-09999.png")))
                 .visible()
+        );
+        assert!(window.try_find("files-selection-check").is_none());
+        let button = window.find("files-read-selected");
+        assert_eq!(
+            button.label(),
+            Some(format!("Start at {selected}").as_str())
+        );
+        let button_id = gpui_kit::ElementId::from("files-read-selected");
+        assert!(
+            gpui_kit::base::test_support::texts(window)
+                .iter()
+                .any(|text| {
+                    text.path().contains(&button_id)
+                        && text.visible()
+                        && text.text().starts_with("Start at ")
+                        && text.text().contains("修訂")
+                        && text.text().ends_with(".png")
+                }),
+            "the button must still identify an off-screen selection"
         );
         for index in [0, 100, 1000, 5000] {
             assert!(
@@ -1154,6 +1342,7 @@ fn verbatim_location_submission_preserves_native_path_and_invalid_draft_retains_
     browse(&fixture, &root, cx);
     let displayed = crate::file_tree::display_path(&root);
     assert!(!displayed.starts_with(r"\\?\"));
+    click(&fixture, "files-edit-path", cx);
     cx.update_window(fixture.window, |_, window, cx| {
         assert_eq!(window.find("path-input").value(), Some(displayed.as_str()));
         window.click("path-input", cx);
@@ -1164,6 +1353,7 @@ fn verbatim_location_submission_preserves_native_path_and_invalid_draft_retains_
     fixture.view.read_with(cx, |view, _| {
         assert_eq!(view.files_ui.model.location(), Some(root.as_path()))
     });
+    click(&fixture, "files-edit-path", cx);
     // An incomplete UNC prefix fails locally; it does not contact a network share.
     replace_input(&fixture, "path-input", r"\\?\UNC\", cx);
     press(&fixture, "enter", cx);
@@ -1295,6 +1485,7 @@ fn accepted_parent_components_show_normalized_paths_and_navigate_the_real_parent
     let expected = std::path::absolute(&ordinary).unwrap();
     browse(&fixture, &expected, cx);
     let draft = ordinary.join("series").join("..");
+    click(&fixture, "files-edit-path", cx);
     replace_input(&fixture, "path-input", &draft.to_string_lossy(), cx);
     press(&fixture, "enter", cx);
     fixture.view.read_with(cx, |view, _| {
@@ -1302,7 +1493,7 @@ fn accepted_parent_components_show_normalized_paths_and_navigate_the_real_parent
     });
     cx.update_window(fixture.window, |_, window, _| {
         assert_eq!(
-            window.find("path-input").value(),
+            window.find("files-current-folder").label(),
             Some(crate::file_tree::display_path(&expected).as_str())
         );
     })

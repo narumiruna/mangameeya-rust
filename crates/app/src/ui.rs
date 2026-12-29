@@ -501,13 +501,7 @@ impl ReaderView {
                 }
             },
         ));
-        subscriptions.push(
-            cx.subscribe_in(&path_input, window, |this, _, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.files_submit_path(window, cx);
-                }
-            }),
-        );
+        subscriptions.push(cx.subscribe_in(&path_input, window, Self::files_path_event));
         subscriptions.push(
             cx.subscribe_in(&interval_input, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -2705,7 +2699,7 @@ impl ReaderView {
                     .size(px(left))
                     .size_range(px(216.)..px(left_max))
                     .fixed()
-                    .child(self.render_sidebar(bookmark, cx)),
+                    .child(self.render_sidebar(bookmark, left, window, cx)),
             );
         }
         group = group.child(resizable_panel().size_range(px(280.)..Pixels::MAX).child(
@@ -2739,7 +2733,7 @@ impl ReaderView {
                         .w(px(RAIL_WIDTH))
                         .h_full()
                         .flex_none()
-                        .child(self.render_sidebar(bookmark, cx)),
+                        .child(self.render_sidebar(bookmark, RAIL_WIDTH, window, cx)),
                 )
             })
             .child(div().flex_1().min_w_0().h_full().child(group))
@@ -2832,18 +2826,19 @@ impl ReaderView {
 
     fn render_sidebar_tabs(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let language = self.language();
+        let selected = self.reader.settings.preferences.sidebar_mode;
         let mut tabs = div()
             .id("sidebar-tabs")
             .test_support()
             .role(gpui_kit::Role::TabList)
-            .aria_label(language.text(Text::Sidebar))
+            .aria_label(language.text(if selected == SidebarMode::Files {
+                Text::ContentNavigation
+            } else {
+                Text::Sidebar
+            }))
             .flex()
-            .gap_1()
-            .px_2()
-            .pb_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .flex_none();
+            .flex_1()
+            .gap_1();
         for (mode, id, label) in [
             (SidebarMode::Files, "檔案", language.text(Text::File)),
             (
@@ -2879,17 +2874,17 @@ impl ReaderView {
                     .tooltip(label)
                     .flex_auto()
                     .px_1()
+                    .when(selected == SidebarMode::Files, |tab| {
+                        tab.xsmall().px(px(2.))
+                    })
                     .h(px(CONTROL_HEIGHT))
                     .role(gpui_kit::Role::Tab)
-                    .selected(self.reader.settings.preferences.sidebar_mode == mode)
-                    .toggled(self.reader.settings.preferences.sidebar_mode == mode)
-                    .when(
-                        self.reader.settings.preferences.sidebar_mode == mode,
-                        |tab| {
-                            tab.bg(cx.theme().primary.opacity(0.1))
-                                .text_color(cx.theme().primary)
-                        },
-                    )
+                    .selected(selected == mode)
+                    .toggled(selected == mode)
+                    .when(selected == mode, |tab| {
+                        tab.bg(cx.theme().primary.opacity(0.1))
+                            .text_color(cx.theme().primary)
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         this.reader.settings.preferences.sidebar_mode = mode;
@@ -2908,6 +2903,8 @@ impl ReaderView {
     fn render_sidebar(
         &self,
         bookmark: Option<usize>,
+        left: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let language = self.language();
@@ -2941,7 +2938,7 @@ impl ReaderView {
                         .into_any_element()
                 }
             }
-            SidebarMode::Files => self.render_files(cx),
+            SidebarMode::Files => self.render_files(left, window, cx),
             SidebarMode::Recent => {
                 let mut recent = div()
                     .id("recent-list")
@@ -3039,6 +3036,27 @@ impl ReaderView {
                 .child(content)
                 .into_any_element();
         }
+        let collapse = self.reader.book.as_ref().map(|_| {
+            self.icon_button(
+                "collapse-sidebar",
+                language.text(Text::CollapseToThumbnails),
+                IconName::PanelLeftClose,
+                Command::Thumbnails,
+                cx,
+            )
+        });
+        let tabs = div()
+            .flex()
+            .flex_none()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(self.render_sidebar_tabs(cx));
+        if self.reader.settings.preferences.sidebar_mode == SidebarMode::Files {
+            return sidebar
+                .child(tabs.p_1().gap_1().children(collapse))
+                .child(content)
+                .into_any_element();
+        }
         sidebar
             .child(
                 div()
@@ -3078,17 +3096,9 @@ impl ReaderView {
                             )
                         },
                     )
-                    .when(self.reader.book.is_some(), |heading| {
-                        heading.child(self.icon_button(
-                            "collapse-sidebar",
-                            language.text(Text::CollapseToThumbnails),
-                            IconName::PanelLeftClose,
-                            Command::Thumbnails,
-                            cx,
-                        ))
-                    }),
+                    .children(collapse),
             )
-            .child(self.render_sidebar_tabs(cx))
+            .child(tabs.px_2().pb_2())
             .child(content)
             .when_some(self.reader.book.as_ref(), |sidebar, book| {
                 sidebar.child(
@@ -4121,20 +4131,24 @@ impl ReaderView {
                     |view| view.read(cx).render_page_information(cx),
                 )
             });
-        let status_message = if self
+        let (status_message, show_reading) = if self
             .developer
             .reader_picker
             .as_ref()
             .is_some_and(developer::Picker::active)
         {
-            language.text(Text::DeveloperPickHint).to_owned()
+            (language.text(Text::DeveloperPickHint).to_owned(), false)
         } else if opened
             && self.message_translation.0 == Text::BookOpened
             && let Some(book) = &self.reader.book
         {
-            book.title.clone()
+            let prefs = &self.reader.settings.preferences;
+            (
+                book.title.clone(),
+                prefs.sidebar && prefs.sidebar_mode == SidebarMode::Files,
+            )
         } else {
-            self.message.clone()
+            (self.message.clone(), false)
         };
         let message = div()
             .id("status-message")
@@ -4187,7 +4201,28 @@ impl ReaderView {
                     .gap_3()
                     .px_4()
                     .h(px(STATUS_HEIGHT))
-                    .child(message)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .when(show_reading, |row| {
+                                let label = language.text(Text::FilesReading);
+                                row.child(
+                                    div()
+                                        .id("status-reading")
+                                        .test_support()
+                                        .aria_label(label)
+                                        .flex_none()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .child(label.test_text(label)),
+                                )
+                            })
+                            .child(message),
+                    )
                     .child(
                         div()
                             .id("status-navigation")
