@@ -16,14 +16,69 @@ pub(super) fn compact(
     width: f32,
     measure: impl Fn(&str) -> f32,
 ) -> String {
+    let fits = |text: &str| measure(text) <= width;
+    let label = preferred(rows, index, fits);
+
+    // Repeated words can still yield identical labels. Every adjacent pair
+    // has one odd row: only that row breaks ties, against both fixed neighbors.
+    // This keeps the result independent of which rows are mounted or drawn first.
+    if index.is_multiple_of(2) || !label.contains('…') {
+        return label;
+    }
+    let neighbors = siblings(rows, index);
+    // Avoid shaping other rows unless they contain every visible fragment.
+    if !neighbors
+        .iter()
+        .flatten()
+        .any(|(_, name)| label.split('…').all(|part| name.contains(part)))
+    {
+        return label;
+    }
+    let fixed = neighbors.map(|peer| peer.map(|(i, _)| preferred(rows, i, fits)));
+    let taken = |text: &str| fixed.iter().flatten().any(|s| s == text);
+    if !taken(&label) {
+        return label;
+    }
+    let alternate = preferred(rows, index, |s| !taken(s) && fits(s));
+    // Do not manufacture a distinction by clipping the extension at tiny widths.
+    if let Some(entry) = &rows[index].entry
+        && !entry.is_directory
+        && let Some(dot) = entry.name.rfind('.')
+        && label.ends_with(&entry.name[dot..])
+        && !alternate.ends_with(&entry.name[dot..])
+    {
+        return label;
+    }
+    if alternate.is_empty() {
+        label
+    } else {
+        alternate
+    }
+}
+
+fn siblings(rows: &[VisibleRow], index: usize) -> [Option<(usize, &str)>; 2] {
     let row = &rows[index];
-    let Some(entry) = &row.entry else {
+    [index.checked_sub(1), Some(index + 1)].map(|i| {
+        let i = i?;
+        let sibling = rows.get(i)?;
+        let other = sibling.entry.as_ref()?;
+        (sibling.path.parent() == row.path.parent()
+            && other.is_directory == row.entry.as_ref()?.is_directory)
+            .then_some((i, other.name.as_str()))
+    })
+}
+
+fn preferred(rows: &[VisibleRow], index: usize, fits: impl Fn(&str) -> bool) -> String {
+    let Some(entry) = &rows[index].entry else {
         return String::new();
     };
-    let fits = |text: &str| measure(text) <= width;
     if fits(&entry.name) {
         return entry.name.clone();
     }
+
+    // A literal ellipsis in a real filename takes precedence over an abbreviation.
+    let neighbors = siblings(rows, index);
+    let fits = |s: &str| !neighbors.iter().flatten().any(|(_, name)| *name == s) && fits(s);
 
     let name: Vec<_> = entry.name.graphemes(true).collect();
     let stem = name
@@ -34,24 +89,15 @@ pub(super) fn compact(
 
     // A volume can differ from one sibling and an edition from the other.
     let mut min_prefix = 0;
-    let mut spans = [rows[..index].last(), rows.get(index + 1)]
-        .into_iter()
-        .flatten()
-        .filter_map(|sibling| {
-            let other = sibling.entry.as_ref()?;
-            if sibling.path.parent() != row.path.parent()
-                || other.is_directory != entry.is_directory
-            {
-                return None;
-            }
-            let span = difference(&name, stem, &other.name)?;
-            // Keep the entire leading distinction in "X Press" versus "XPress".
-            if span.start == 0 {
-                min_prefix = min_prefix.max(span.anchor_end);
-                return None;
-            }
-            Some(span)
-        });
+    let mut spans = neighbors.iter().flatten().filter_map(|(_, other)| {
+        let span = difference(&name, stem, other)?;
+        // Keep the entire leading distinction in "X Press" versus "XPress".
+        if span.start == 0 {
+            min_prefix = min_prefix.max(span.anchor_end);
+            return None;
+        }
+        Some(span)
+    });
 
     let balanced = |n: usize| {
         let tail = n.div_ceil(2).max(name.len() - stem).min(n);
@@ -69,13 +115,13 @@ pub(super) fn compact(
         let end = late.end;
         // Keep the whole number and its markers, not just the changed digit.
         let expand_left = |mut i: usize| {
-            while i > 0 && marker(name[i - 1], &["第", "["]) {
+            while i > 0 && marker(name[i - 1], &["第", "[", "."]) {
                 i -= 1;
             }
             i
         };
         let expand_right = |mut i: usize| {
-            while i < stem && marker(name[i], &["卷", "巻", "集", "版", "]"]) {
+            while i < stem && marker(name[i], &["卷", "巻", "集", "版", "]", "."]) {
                 i += 1;
             }
             i
@@ -217,7 +263,17 @@ fn difference(name: &[&str], stem: usize, other: &str) -> Option<Difference> {
     let mismatch = left.zip(right).find(|((_, a), b)| a != b);
     let start = match mismatch {
         Some(((i, _), _)) if i < end => i,
-        // An insertion can make the common suffix overlap the prefix (1 vs 10).
+        // A repeated suffix can overlap the prefix ("01" vs "01.01").
+        // Keep both sides of the join, not just another copy of the suffix.
+        Some(((i, _), _)) if name.len() > other.graphemes(true).count() => {
+            let start = end.min(front).saturating_sub(1);
+            let end = (i + 1).min(stem);
+            return Some(Difference {
+                start,
+                anchor_end: end,
+                end,
+            });
+        }
         Some(_) => front,
         None => {
             // If only spacing differs, keep a character on both sides of the gap.
@@ -585,6 +641,61 @@ mod tests {
     }
 
     #[test]
+    fn subchapters_keep_their_parent_number() {
+        for (chapter, suffix) in [("01", "01"), ("01", "02"), ("12", "12"), ("100", "100")] {
+            let subchapter = format!("{chapter}.{suffix}");
+            let rows =
+                [chapter, &subchapter].map(|n| row(&format!("The Midnight Express {n}.cbz")));
+            for budget in 10..=28 {
+                let [a, b] = [0, 1].map(|i| compact(&rows, i, budget as f32, width));
+                assert_ne!(a, b, "width {budget}, chapter {chapter}");
+                if budget >= subchapter.len() + 5 {
+                    assert!(b.ends_with(&format!("{subchapter}.cbz")), "{b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_suffixes_do_not_collapse_to_the_same_label() {
+        for issues in [
+            ["11c", "11c [1]", "11c [1] [1]", "11c [1] [2]"],
+            ["A", "A A", "A A A", "A A A A"],
+            ["01", "01.01", "01.01.01", "01.01.01.01"],
+            [
+                "短編集",
+                "短編集 短編集",
+                "短編集 短編集 短編集",
+                "短編集 短編集 短編集 短編集",
+            ],
+        ] {
+            for suffix in ["", " [Digital]", " (2022) [Digital]"] {
+                let rows = issues.map(|n| row(&format!("The Midnight Express {n}{suffix}.cbz")));
+                for budget in 12..=32 {
+                    let labels = [0, 1, 2, 3].map(|i| compact(&rows, i, budget as f32, width));
+                    assert!(
+                        labels.windows(2).all(|pair| pair[0] != pair[1]),
+                        "{issues:?}, width {budget}: {labels:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_literal_ellipsis_is_not_mistaken_for_an_abbreviation() {
+        let literal = "The M…01.cbz";
+        let mut rows = [row(literal), row("The Midnight Express 01.cbz")];
+        for i in 0..=1 {
+            assert_eq!(compact(&rows, i, 12., width), literal);
+            let other = compact(&rows, 1 - i, 12., width);
+            assert_ne!(other, literal);
+            assert!(other.ends_with(".cbz") && width(&other) <= 12.);
+            rows.reverse();
+        }
+    }
+
+    #[test]
     fn omits_only_the_common_suffix_when_the_whole_prefix_fits() {
         let rows = ["1", "10"].map(|n| row(&format!("Series {n} Special Edition.cbz")));
         assert_eq!(compact(&rows, 0, 14., width), "Series 1….cbz");
@@ -610,6 +721,8 @@ mod tests {
         assert_eq!(compact(&rows, 0, 5., width), "….zip");
         assert_eq!(compact(&rows, 0, 1., width), "…");
         assert_eq!(compact(&rows, 0, 0., width), "");
+        let pair = [row("Series 01.zip"), row("Series 02.zip")];
+        assert_eq!(compact(&pair, 1, 5., width), "….zip");
     }
 
     #[test]
